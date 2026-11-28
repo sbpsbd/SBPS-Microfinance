@@ -316,6 +316,69 @@ class LoanAdvanceAdjustment(models.Model):
     def __str__(self): return f'{self.receipt.receipt_no} -> {self.installment}'
 
 
+class LoanRebate(models.Model):
+    """Maker-checker request to waive unpaid scheduled interest; no cash is received."""
+    STATUSES = [('pending','Pending'),('approved','Approved'),('rejected','Rejected')]
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='rebates')
+    reference = models.CharField(max_length=60, unique=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    reason = models.TextField()
+    effective_on = models.DateField()
+    status = models.CharField(max_length=12, choices=STATUSES, default='pending')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_rebates_requested')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_rebates_approved')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_rebates_rejected')
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    class Meta:
+        ordering = ['-requested_at']
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='loan_rebate_amount_positive')]
+    def __str__(self): return self.reference
+
+
+class LoanRebateAllocation(models.Model):
+    rebate = models.ForeignKey(LoanRebate, on_delete=models.PROTECT, related_name='allocations')
+    installment = models.ForeignKey(Installment, on_delete=models.PROTECT, related_name='rebate_allocations')
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['rebate','installment'], name='unique_rebate_installment_allocation')]
+
+
+class LoanWriteOff(models.Model):
+    """Maker-checker principal write-off; interest concessions are handled by LoanRebate."""
+    STATUSES = [('pending','Pending'),('approved','Approved'),('rejected','Rejected')]
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='writeoffs')
+    reference = models.CharField(max_length=60, unique=True)
+    principal_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    reason = models.TextField()
+    effective_on = models.DateField()
+    status = models.CharField(max_length=12, choices=STATUSES, default='pending')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_writeoffs_requested')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_writeoffs_approved')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_writeoffs_rejected')
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    journal_entry = models.OneToOneField('JournalEntry', on_delete=models.PROTECT, null=True, blank=True, related_name='loan_writeoff')
+    class Meta:
+        ordering = ['-requested_at']
+        constraints = [models.CheckConstraint(condition=models.Q(principal_amount__gt=0), name='loan_writeoff_principal_positive')]
+    def __str__(self): return self.reference
+
+
+class LoanWriteOffAllocation(models.Model):
+    writeoff = models.ForeignKey(LoanWriteOff, on_delete=models.PROTECT, related_name='allocations')
+    installment = models.ForeignKey(Installment, on_delete=models.PROTECT, related_name='writeoff_allocations')
+    principal_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['writeoff','installment'], name='unique_writeoff_installment_allocation')]
+
+
 class SavingsProduct(models.Model):
     name = models.CharField(max_length=120, unique=True)
     code = models.CharField(max_length=30, unique=True)
@@ -378,6 +441,7 @@ class AccountingSettings(models.Model):
     loan_interest_income_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_interest_settings')
     member_savings_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_savings_settings')
     loan_advance_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_advance_settings', null=True, blank=True)
+    loan_writeoff_expense_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_writeoff_settings', null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def save(self, *args, **kwargs):
