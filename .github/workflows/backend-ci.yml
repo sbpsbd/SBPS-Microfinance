@@ -81,5 +81,7 @@ jobs:
         run: |
           cp .env.example .env
           docker compose --env-file .env.example -f docker-compose.production.yml config --quiet
+          docker compose --env-file .env.example -f docker-compose.offline.yml config --quiet
           docker build -t sbps-microfinance-api:ci ./backend
+          docker build -t sbps-microfinance-web:ci ./web
           rm -f .env
