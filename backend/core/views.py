@@ -14,8 +14,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -547,6 +547,56 @@ class TellerCloseViewSet(viewsets.ModelViewSet):
             'variance': str(counted - expected),
         })
         return Response(self.get_serializer(close).data, status=status.HTTP_201_CREATED)
+
+
+class BankStatementLineViewSet(viewsets.ModelViewSet):
+    """Branch-scoped bank statement import and exact one-to-one GL matching."""
+    queryset = BankStatementLine.objects.select_related(
+        'branch', 'bank_account', 'matched_journal_line__entry', 'matched_by', 'created_by'
+    ).order_by('-transaction_date', '-created_at')
+    serializer_class = BankStatementLineSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'head', 'options']
+    filterset_fields = ['branch', 'bank_account', 'transaction_date']
+
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='branch')
+
+    def perform_create(self, serializer):
+        line = serializer.save(created_by=self.request.user)
+        record_audit(self.request.user, 'bank_statement_line.imported', line, {
+            'branch_id': line.branch_id, 'bank_account_id': line.bank_account_id,
+            'transaction_date': str(line.transaction_date), 'amount': str(line.amount),
+        })
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def match(self, request, pk=None):
+        statement = BankStatementLine.objects.select_for_update().get(pk=self.get_object().pk)
+        if statement.matched_journal_line_id:
+            raise ValidationError('This bank statement line is already matched.')
+        try:
+            journal_line_id = int(request.data.get('journal_line_id'))
+        except (TypeError, ValueError):
+            raise ValidationError({'journal_line_id': 'Provide a valid posted journal line ID.'})
+        journal_line = JournalLine.objects.select_for_update().select_related('entry', 'account').get(pk=journal_line_id)
+        if journal_line.entry.status != 'posted':
+            raise ValidationError('Only posted general-ledger lines can be matched.')
+        if journal_line.account_id != statement.bank_account_id:
+            raise ValidationError('The journal line must use the same bank account.')
+        if journal_line.entry.branch_id != statement.branch_id:
+            raise ValidationError('The journal line must belong to the same branch.')
+        ledger_amount = journal_line.debit - journal_line.credit
+        if ledger_amount != statement.amount:
+            raise ValidationError({'amount': f'Statement amount {statement.amount} does not equal ledger movement {ledger_amount}.'})
+        statement.matched_journal_line = journal_line
+        statement.matched_by = request.user
+        statement.matched_at = timezone.now()
+        statement.save(update_fields=['matched_journal_line', 'matched_by', 'matched_at'])
+        record_audit(request.user, 'bank_statement_line.matched', statement, {
+            'journal_line_id': journal_line.pk, 'ledger_amount': str(ledger_amount),
+        })
+        return Response(self.get_serializer(statement).data)
 
 
 class FieldCollectionSheetViewSet(viewsets.ModelViewSet):
