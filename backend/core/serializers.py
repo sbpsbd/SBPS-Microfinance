@@ -736,6 +736,9 @@ class MemberOpeningBalanceBatchSerializer(serializers.ModelSerializer):
         if branch is None: raise serializers.ValidationError({'branch': 'Select a branch.'})
         if assigned is not None and branch.pk != assigned: raise serializers.ValidationError({'branch': 'You can only manage your assigned branch.'})
         if self.instance and self.instance.status != 'draft': raise serializers.ValidationError('Only draft batches can be edited.')
+        if self.instance and 'lines' not in attrs:
+            if branch.pk != self.instance.branch_id or as_of != self.instance.as_of_date:
+                raise serializers.ValidationError('Changing branch or opening date requires resubmitting the complete line set.')
         duplicate = MemberOpeningBalanceBatch.objects.filter(branch=branch, as_of_date=as_of)
         if self.instance: duplicate = duplicate.exclude(pk=self.instance.pk)
         if as_of and duplicate.exists(): raise serializers.ValidationError({'as_of_date': 'A member opening batch already exists for this branch and date.'})
