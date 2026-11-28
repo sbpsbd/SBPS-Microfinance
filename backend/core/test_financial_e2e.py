@@ -219,3 +219,45 @@ class FinancialLifecycleEndToEndTests(TestCase):
         self.assertFalse(JournalEntry.objects.filter(
             source_reference__startswith="savings_transaction:"
         ).exists())
+
+
+    def test_failed_repayment_gl_post_rolls_back_receipt_and_allocations(self):
+        today = timezone.localdate()
+        application = LoanApplication.objects.create(
+            member=self.member, product=self.loan_product,
+            requested_amount=Decimal("600.00"), requested_periods=1,
+            purpose="Rollback test", applied_by=self.user, status="approved",
+        )
+        request = self.factory.post(
+            f"/api/loan-applications/{application.pk}/disburse/",
+            {"disbursed_on": today.isoformat()}, format="json",
+        )
+        force_authenticate(request, user=self.user)
+        response = LoanApplicationViewSet.as_view({"post": "disburse"})(request, pk=application.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        loan = LoanAccount.objects.get(application=application)
+        due = sum((item.outstanding for item in loan.installments.all()), Decimal("0.00"))
+
+        # Simulate a broken chart mapping after disbursement. The operational action
+        # must roll back its receipt, allocation and installment mutations.
+        self.bank.is_active = False
+        self.bank.save(update_fields=["is_active"])
+        collect = self.factory.post(
+            f"/api/loan-accounts/{loan.pk}/collect/",
+            {
+                "receipt_no": "E2E-ROLLBACK-001", "amount": str(due),
+                "received_on": today.isoformat(), "payment_channel": "bank",
+            }, format="json",
+        )
+        force_authenticate(collect, user=self.user)
+        failed = LoanAccountViewSet.as_view({"post": "collect"})(collect, pk=loan.pk)
+        self.assertEqual(failed.status_code, 400)
+        from .models import Repayment
+        self.assertFalse(Repayment.objects.filter(receipt_no="E2E-ROLLBACK-001").exists())
+        self.assertEqual(
+            sum((item.outstanding for item in loan.installments.all()), Decimal("0.00")),
+            due,
+        )
+        self.assertFalse(JournalEntry.objects.filter(
+            source_reference__startswith="loan_repayment:"
+        ).exists())
