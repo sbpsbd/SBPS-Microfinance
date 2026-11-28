@@ -1434,3 +1434,14 @@ class SavingsMaturityWorkflowTests(TestCase):
         self.assertEqual(quote.scheme.status,'matured')
         self.assertEqual(self.account.balance,Decimal('0.00'))
         self.assertEqual(JournalEntry.objects.filter(source_reference__in=[f'savings_maturity_interest:{quote.pk}',f'savings_maturity_payout:{quote.pk}']).count(),2)
+
+
+from rest_framework.test import APIClient
+
+
+class HealthEndpointTests(TestCase):
+    def test_health_endpoint_confirms_database_readiness(self):
+        response = APIClient().get('/api/health/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'ok')
+        self.assertEqual(response.data['database'], 'ok')
