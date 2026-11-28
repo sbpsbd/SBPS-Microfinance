@@ -927,3 +927,45 @@ class OperationalReportView(APIView):
             } for x in apps.order_by('reviewed_at') ]})
 
         raise ValidationError({'report_key': 'Unknown operational report. See /api/reports/catalog/ for available report keys.'})
+
+
+class ReportCatalogView(APIView):
+    permission_classes = [SBPSPermission]
+
+    def get(self, request):
+        return Response({
+            'language_options': ['en', 'bn'],
+            'filters': ['date_from', 'date_to', 'branch_id', 'samity_id', 'member_id', 'member_no', 'account_no', 'loan_account_id'],
+            'reports': [
+                {'key': 'borrower-ledger', 'name_en': 'Borrower Ledger', 'name_bn': 'ঋণগ্রহীতার খতিয়ান', 'frequency': 'date_range'},
+                {'key': 'repayment-schedule', 'name_en': 'Repayment Schedule Report', 'name_bn': 'কিস্তি সূচি প্রতিবেদন', 'frequency': 'date_range'},
+                {'key': 'loan-balance', 'name_en': 'Loan Balance', 'name_bn': 'ঋণ স্থিতি', 'frequency': 'as_of'},
+                {'key': 'saving-balance', 'name_en': 'Saving Balance', 'name_bn': 'সঞ্চয় স্থিতি', 'frequency': 'as_of'},
+                {'key': 'loan-savings-balance', 'name_en': 'Loan & Savings Balance', 'name_bn': 'ঋণ ও সঞ্চয় স্থিতি', 'frequency': 'as_of'},
+                {'key': 'borrower-loan-approval-list', 'name_en': 'Borrower Loan Approval List', 'name_bn': 'ঋণ অনুমোদন তালিকা', 'frequency': 'date_range'},
+                {'key': 'borrower-loan-ledger', 'name_en': 'Borrower Loan Ledger (Date Range)', 'name_bn': 'ঋণ খতিয়ান (তারিখ অনুযায়ী)', 'frequency': 'date_range'},
+                {'key': 'member-savings-ledger', 'name_en': "Member's Savings Ledger (Date Range)", 'name_bn': 'সদস্য সঞ্চয় খতিয়ান', 'frequency': 'date_range'},
+                {'key': 'daily-transaction-summary', 'name_en': 'Daily Transaction Summary', 'name_bn': 'দৈনিক লেনদেন সারসংক্ষেপ', 'frequency': 'daily'},
+                {'key': 'daily-loan-collection', 'name_en': 'Daily Loan Collection', 'name_bn': 'দৈনিক ঋণ আদায়', 'frequency': 'daily'},
+                {'key': 'daily-saving-collection', 'name_en': 'Daily Saving Collection', 'name_bn': 'দৈনিক সঞ্চয় আদায়', 'frequency': 'daily'},
+                {'key': 'daily-recoverable-recovery', 'name_en': 'Daily Recoverable and Recovery', 'name_bn': 'দৈনিক আদায়যোগ্য ও আদায়', 'frequency': 'daily'},
+                {'key': 'group-ledger-loan', 'name_en': 'Group Ledger (Loan)', 'name_bn': 'সমিতি ঋণ খতিয়ান', 'frequency': 'date_range'},
+                {'key': 'group-ledger-savings', 'name_en': 'Group Ledger (Savings)', 'name_bn': 'সমিতি সঞ্চয় খতিয়ান', 'frequency': 'date_range'},
+                {'key': 'loan-savings-collection-samity', 'name_en': 'Loan & Savings Collection (Samity Wise)', 'name_bn': 'সমিতিভিত্তিক ঋণ ও সঞ্চয় আদায়', 'frequency': 'date_range'},
+                {'key': 'member-profile', 'name_en': 'Members Profile (By Option)', 'name_bn': 'সদস্য প্রোফাইল', 'frequency': 'as_of'},
+                {'key': 'samity-list', 'name_en': 'Samity List Report', 'name_bn': 'সমিতি তালিকা', 'frequency': 'as_of'},
+                {'key': 'employee-list', 'name_en': 'Employee List Report', 'name_bn': 'কর্মচারী তালিকা', 'frequency': 'as_of'},
+                {'key': 'paid-off-list', 'name_en': 'Paid Off List', 'name_bn': 'সম্পূর্ণ পরিশোধ তালিকা', 'frequency': 'as_of'},
+                {'key': 'overdue-borrowers', 'name_en': 'Overdue Borrower List', 'name_bn': 'বকেয়া ঋণগ্রহীতা তালিকা', 'frequency': 'as_of'},
+                {'key': 'pending-disburse-list', 'name_en': 'Pending Disburse List', 'name_bn': 'অর্থ বিতরণ অপেক্ষমাণ তালিকা', 'frequency': 'as_of'},
+                {'key': 'member-all-loan-info', 'name_en': 'Member All Loan Information', 'name_bn': 'সদস্যের সকল ঋণ তথ্য', 'frequency': 'as_of'},
+            ],
+            'not_yet_implemented': [
+                'writeoff-and-prewriteoff', 'rebate-list', 'advance-adjustment',
+                'dps-monthly-information', 'category-transfer', 'member-transfer',
+                'inactive-member-list', 'account-close-information', 'mra-pomis',
+                'pksf-pomis', 'quarterly-supplementary', 'office-dashboard',
+                'working-log', 'balance-comparative', 'provision-calculation',
+                'head-office-consolidation', 'pdf-excel-export',
+            ],
+        })
