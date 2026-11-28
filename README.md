@@ -110,3 +110,11 @@ This import creates **subledger records only** and deliberately does not create 
 - If the matching ceiling requires second approval, the first approval moves the application to `pending_second_approval`. A different authorized approver must approve it before disbursement is possible.
 - The application records first and second approver identities/timestamps; audit events distinguish first, ordinary and second approvals.
 - For backward compatibility, no configured matching ceiling means the existing single-approval workflow remains in effect. Configure ceilings for every approving role/product before relying on this control in production.
+
+
+## Phase 12.2 — Collection validation and duplicate receipt safeguards
+
+- Loan collections reject duplicate receipt numbers before creating a repayment, reject collection dates before loan disbursement or after the current local date, and continue to lock the loan and unpaid installments during allocation.
+- Savings transactions reject duplicate transaction numbers and dates before account opening or after the current local date. Account-level row locking remains in place for balance-sensitive withdrawals.
+- Savings transactions paid through the `other` channel now use the configured other-receipts control account rather than the mobile-money account.
+- Database unique constraints on receipt and transaction numbers remain the final duplicate safeguard. API checks provide a clear validation response for ordinary duplicate submissions.
