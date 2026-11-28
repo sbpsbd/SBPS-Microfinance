@@ -163,10 +163,11 @@ class JournalLineSerializer(serializers.ModelSerializer):
 
 class JournalEntrySerializer(serializers.ModelSerializer):
     lines = JournalLineSerializer(many=True)
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+
     class Meta:
         model = JournalEntry
-        branch_name = serializers.CharField(source='branch.name', read_only=True)
-    fields = ['id','branch','branch_name','voucher_no','reversal_of','entry_date','narration','status','created_by','posted_by','posted_at','created_at','lines']
+        fields = ['id','branch','branch_name','voucher_no','reversal_of','entry_date','narration','status','created_by','posted_by','posted_at','created_at','lines']
         read_only_fields = ['status','reversal_of','created_by','posted_by','posted_at','created_at']
     def validate(self, attrs):
         user = self.context['request'].user
