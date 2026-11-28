@@ -129,9 +129,19 @@ class ChartOfAccountSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 class JournalLineSerializer(serializers.ModelSerializer):
+    debit = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
+    credit = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     class Meta:
         model = JournalLine
         fields = ['id','account','debit','credit','description']
+    def validate(self, attrs):
+        debit = attrs.get('debit', 0)
+        credit = attrs.get('credit', 0)
+        if (debit > 0 and credit > 0) or (debit == 0 and credit == 0):
+            raise serializers.ValidationError('Enter a positive debit or a positive credit, but not both.')
+        if not attrs.get('account', getattr(self.instance, 'account', None)).is_active:
+            raise serializers.ValidationError('Select an active chart-of-account code.')
+        return attrs
 
 class JournalEntrySerializer(serializers.ModelSerializer):
     lines = JournalLineSerializer(many=True)
