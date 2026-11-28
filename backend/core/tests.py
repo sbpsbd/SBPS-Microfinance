@@ -1373,3 +1373,64 @@ class LoanInsuranceWorkflowTests(LoanAdvanceWorkflowTests):
         self.assertEqual(paid.data['status'],'paid')
         self.assertEqual(Decimal(paid.data['paid_amount']),Decimal('1000'))
         self.assertEqual(LoanInsuranceClaim.objects.get(pk=claim_id).payment_reference,'BANK-REF-1')
+
+from .models import SavingsScheme, SavingsMaturityQuote, SavingsProduct, SavingsAccount, SavingsTransaction
+from .views import SavingsSchemeViewSet, SavingsMaturityQuoteViewSet
+
+
+class SavingsMaturityWorkflowTests(TestCase):
+    def setUp(self):
+        self.factory=APIRequestFactory()
+        self.org=Organization.objects.create(name='DPS Test',short_name='DPST')
+        self.branch=Branch.objects.create(organization=self.org,name='DPS Branch',code='DPST')
+        User=get_user_model()
+        self.maker=User.objects.create_user(username='dps-maker')
+        self.checker=User.objects.create_user(username='dps-checker')
+        self.payer=User.objects.create_user(username='dps-payer')
+        from .models import StaffProfile
+        for user in (self.maker,self.checker,self.payer):
+            StaffProfile.objects.create(user=user,role='accountant',branch=self.branch)
+        self.member=Member.objects.create(branch=self.branch,member_no='DPS-M-001',full_name='DPS Member',status='active',approval_status='approved')
+        self.product=SavingsProduct.objects.create(name='DPS Product',code='DPS-P',annual_interest_rate=Decimal('12.0000'),minimum_balance=0,is_withdrawable=True)
+        self.account=SavingsAccount.objects.create(member=self.member,product=self.product,account_no='DPS-A-001',opened_on=date(2025,1,1))
+        self.scheme=SavingsScheme.objects.create(account=self.account,installment_amount=Decimal('1000.00'),frequency='monthly',installment_count=1,start_date=date(2025,1,1),annual_interest_rate=Decimal('12.0000'),created_by=self.maker)
+        SavingsTransaction.objects.create(account=self.account,transaction_no='DPS-CONTRIB-1',transaction_type='deposit',amount=Decimal('1000.00'),transaction_date=date(2025,1,1),channel='cash',received_by=self.maker)
+        self.cash=ChartOfAccount.objects.create(code='DPS-CASH',name='DPS Cash',account_type='asset')
+        self.bank=ChartOfAccount.objects.create(code='DPS-BANK',name='DPS Bank',account_type='asset')
+        self.mobile=ChartOfAccount.objects.create(code='DPS-MOBILE',name='DPS Mobile',account_type='asset')
+        self.savings_gl=ChartOfAccount.objects.create(code='DPS-SAV-LIAB',name='DPS Savings Liability',account_type='liability')
+        self.interest_expense=ChartOfAccount.objects.create(code='DPS-INT-EXP',name='DPS Interest Expense',account_type='expense')
+        self.loan=ChartOfAccount.objects.create(code='DPS-LOAN',name='DPS Loan Receivable',account_type='asset')
+        self.loan_income=ChartOfAccount.objects.create(code='DPS-LOAN-INC',name='DPS Loan Income',account_type='income')
+        AccountingSettings.objects.create(cash_account=self.cash,bank_account=self.bank,mobile_money_account=self.mobile,other_receipts_account=self.mobile,loan_receivable_account=self.loan,loan_interest_income_account=self.loan_income,member_savings_liability_account=self.savings_gl,savings_interest_expense_account=self.interest_expense)
+
+    def test_daily_weighted_interest_requires_independent_approval_and_posts_payout(self):
+        request=self.factory.post('/api/savings-schemes/1/quote/',{'quote_date':'2025-02-01'},format='json')
+        force_authenticate(request,user=self.maker)
+        response=SavingsSchemeViewSet.as_view({'post':'quote'})(request,pk=self.scheme.pk)
+        self.assertEqual(response.status_code,201,response.data)
+        quote=SavingsMaturityQuote.objects.get(scheme=self.scheme)
+        self.assertEqual(quote.principal_amount,Decimal('1000.00'))
+        self.assertEqual(quote.accrued_interest,Decimal('10.19'))
+        self.assertEqual(quote.maturity_amount,Decimal('1010.19'))
+
+        request=self.factory.post(f'/api/savings-maturity-quotes/{quote.pk}/approve/')
+        force_authenticate(request,user=self.maker)
+        response=SavingsMaturityQuoteViewSet.as_view({'post':'approve'})(request,pk=quote.pk)
+        self.assertEqual(response.status_code,400)
+
+        request=self.factory.post(f'/api/savings-maturity-quotes/{quote.pk}/approve/')
+        force_authenticate(request,user=self.checker)
+        response=SavingsMaturityQuoteViewSet.as_view({'post':'approve'})(request,pk=quote.pk)
+        self.assertEqual(response.status_code,200,response.data)
+
+        request=self.factory.post(f'/api/savings-maturity-quotes/{quote.pk}/pay/',{'channel':'bank'},format='json')
+        force_authenticate(request,user=self.payer)
+        response=SavingsMaturityQuoteViewSet.as_view({'post':'pay'})(request,pk=quote.pk)
+        self.assertEqual(response.status_code,201,response.data)
+        quote.refresh_from_db()
+        self.account.refresh_from_db()
+        self.assertEqual(quote.status,'paid')
+        self.assertEqual(quote.scheme.status,'matured')
+        self.assertEqual(self.account.balance,Decimal('0.00'))
+        self.assertEqual(JournalEntry.objects.filter(source_reference__in=[f'savings_maturity_interest:{quote.pk}',f'savings_maturity_payout:{quote.pk}']).count(),2)
