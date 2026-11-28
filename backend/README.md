@@ -62,7 +62,7 @@ The trial balance and balance sheet use cumulative posted journal entries throug
 
 ## Reporting limitations
 
-Reports are only as complete as the posted journal entries and chart-of-account setup. There is currently no branch dimension on journal entries, so branch-wise financial statements are not yet supported. Cashbook/bankbook requires the user to select the appropriate cash or bank account code. No automated posting, opening-balance migration, reversal workflow, or statutory MRA/PKSF report mapping is included yet. Validate all reports against independently prepared books before any operational use.
+Reports are only as complete as the posted journal entries and chart-of-account setup. Journal vouchers now carry a branch dimension and reports can be filtered by branch. Cashbook/bankbook requires the user to select the appropriate cash or bank account code. No automated posting, opening-balance migration, reversal workflow, or statutory MRA/PKSF report mapping is included yet. Validate all reports against independently prepared books before any operational use.
 
 
 ## Phase 6 operational controls (initial foundation)
@@ -84,7 +84,7 @@ branch = Branch.objects.get(code='MAIN')
 StaffProfile.objects.update_or_create(user=user, defaults={'branch': branch, 'role': 'field_officer', 'is_active': True})
 ```
 
-**Security limitations:** This is an initial control layer, not a production security certification. Loan/savings approval workflows are not yet uniformly maker-checker; accounting reports and journal entries still lack a branch dimension; branch assignment must be checked on every write path and admin access; audit coverage is not yet universal. Generate and apply a migration for the StaffProfile changes, run automated tests, and perform role/branch penetration tests before using real member or financial data.
+**Security limitations:** This is an initial control layer, not a production security certification. Loan/savings approval workflows are not yet uniformly maker-checker; branch-aware journal/report controls are an initial implementation and still require tests on every write path and admin access; audit coverage is not yet universal. Generate and apply a migration for the StaffProfile changes, run automated tests, and perform role/branch penetration tests before using real member or financial data.
 
 
 ### Phase 6.2 – audit coverage and approval queue
