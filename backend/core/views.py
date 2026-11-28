@@ -3054,6 +3054,7 @@ class LoanInsuranceView(APIView):
             return Response([self._claim_data(x) for x in qs])
         return Response({'detail':'Unknown insurance resource.'},status=404)
 
+    @transaction.atomic
     def post(self,request,resource,record_id=None):
         from .models import LoanInsuranceProduct, LoanInsuranceEnrollment, LoanInsuranceClaim
         role=self._role(request.user)
@@ -3065,23 +3066,27 @@ class LoanInsuranceView(APIView):
                 premium=Decimal(str(data.get('premium_amount')))
             except Exception: raise ValidationError({'amounts':'Coverage and premium must be valid amounts.'})
             if coverage<=0 or premium<0: raise ValidationError({'amounts':'Coverage must be positive and premium cannot be negative.'})
-            product=LoanInsuranceProduct.objects.create(code=str(data.get('code','')).strip(),name=str(data.get('name','')).strip(),provider_name=str(data.get('provider_name','')).strip(),coverage_amount=coverage,premium_amount=premium,description=str(data.get('description','')),created_by=request.user)
-            if not product.code or not product.name or not product.provider_name: raise ValidationError({'detail':'Code, name and provider are required.'})
+            code=str(data.get('code','')).strip(); name=str(data.get('name','')).strip(); provider=str(data.get('provider_name','')).strip()
+            if not code or not name or not provider: raise ValidationError({'detail':'Code, name and provider are required.'})
+            product=LoanInsuranceProduct.objects.create(code=code,name=name,provider_name=provider,coverage_amount=coverage,premium_amount=premium,description=str(data.get('description','')),created_by=request.user)
             record_audit(request.user,'insurance.product_created',product,{'code':product.code})
             return Response({'id':product.id,'code':product.code,'name':product.name},status=201)
         if resource=='enrollments':
             if role not in {'admin','manager','accountant'}: return Response({'detail':'Not permitted to enroll cover.'},status=403)
             loan=get_object_or_404(LoanAccount.objects.select_related('application__member'),pk=data.get('loan_id'))
             if not self._allowed(request.user,loan): return Response({'detail':'Not permitted for this branch.'},status=403)
+            if loan.status!='active': raise ValidationError({'loan_id':'Insurance can only be enrolled on an active loan.'})
             product=get_object_or_404(LoanInsuranceProduct,pk=data.get('product_id'),active=True)
+            policy_number=str(data.get('policy_number','')).strip()
+            if not policy_number: raise ValidationError({'policy_number':'Policy number is required.'})
             try:
                 start=date.fromisoformat(data.get('start_date')); end=date.fromisoformat(data.get('end_date'))
             except (TypeError,ValueError): raise ValidationError({'dates':'Provide start_date and end_date as YYYY-MM-DD.'})
             if end<start or start<loan.disbursed_on: raise ValidationError({'dates':'Coverage must end on/after start and cannot start before loan disbursement.'})
-            enrollment=LoanInsuranceEnrollment.objects.create(loan=loan,product=product,policy_number=str(data.get('policy_number','')).strip(),coverage_amount=product.coverage_amount,premium_amount=product.premium_amount,start_date=start,end_date=end,notes=str(data.get('notes','')),enrolled_by=request.user)
+            enrollment=LoanInsuranceEnrollment.objects.create(loan=loan,product=product,policy_number=policy_number,coverage_amount=product.coverage_amount,premium_amount=product.premium_amount,start_date=start,end_date=end,notes=str(data.get('notes','')),enrolled_by=request.user)
             record_audit(request.user,'insurance.enrollment_created',enrollment,{'policy_number':enrollment.policy_number,'loan_id':loan.id})
             return Response({'id':enrollment.id,'policy_number':enrollment.policy_number,'status':enrollment.status},status=201)
-        if resource=='claims':
+        if resource=='claims' and not record_id:
             if role not in {'admin','manager','accountant','field_officer'}: return Response({'detail':'Not permitted to submit claims.'},status=403)
             enrollment=get_object_or_404(LoanInsuranceEnrollment.objects.select_related('loan__application__member'),pk=data.get('enrollment_id'))
             if not self._allowed(request.user,enrollment.loan): return Response({'detail':'Not permitted for this branch.'},status=403)
@@ -3092,7 +3097,10 @@ class LoanInsuranceView(APIView):
                 raise ValidationError({'incident_date':'Incident must fall within active coverage dates.'})
             if amount<=0 or amount>enrollment.coverage_amount: raise ValidationError({'claim_amount':'Claim must be positive and cannot exceed coverage.'})
             if not str(data.get('description','')).strip(): raise ValidationError({'description':'Claim description is required.'})
-            claim=LoanInsuranceClaim.objects.create(enrollment=enrollment,reference=str(data.get('reference','')).strip(),claim_type=data.get('claim_type'),incident_date=incident,claim_amount=amount,description=data.get('description'),evidence_reference=data.get('evidence_reference',''),submitted_by=request.user)
+            reference=str(data.get('reference','')).strip()
+            if not reference: raise ValidationError({'reference':'Claim reference is required.'})
+            if data.get('claim_type') not in {'death','disability','medical','other'}: raise ValidationError({'claim_type':'Choose a supported claim type.'})
+            claim=LoanInsuranceClaim.objects.create(enrollment=enrollment,reference=reference,claim_type=data.get('claim_type'),incident_date=incident,claim_amount=amount,description=data.get('description'),evidence_reference=data.get('evidence_reference',''),submitted_by=request.user)
             record_audit(request.user,'insurance.claim_submitted',claim,{'reference':claim.reference,'amount':str(amount)})
             return Response(self._claim_data(claim),status=201)
         if resource=='claims' and record_id:
