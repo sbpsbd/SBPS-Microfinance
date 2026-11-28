@@ -364,13 +364,13 @@ class ApprovalQueueView(APIView):
     def get(self, request):
         from .models import JournalEntry
         from .serializers import JournalEntrySerializer
-        branch_id = request.user.staffprofile.branch_id if not request.user.is_superuser else None
+        branch_id = None if request.user.is_superuser else request.user.staffprofile.branch_id
         loans = LoanApplication.objects.filter(status='submitted').select_related('member', 'product', 'applied_by').order_by('created_at')
         if branch_id:
             loans = loans.filter(member__branch_id=branch_id)
-        journals = JournalEntry.objects.filter(status='draft').select_related('created_by').prefetch_related('lines__account').order_by('entry_date', 'created_at')
+        journals = JournalEntry.objects.none() if branch_id else JournalEntry.objects.filter(status='draft').select_related('created_by').prefetch_related('lines__account').order_by('entry_date', 'created_at')
         return Response({
             'loan_applications': LoanApplicationSerializer(loans, many=True, context={'request': request}).data,
             'journal_entries': JournalEntrySerializer(journals, many=True, context={'request': request}).data,
-            'note': 'Journal entries have no branch field yet and are therefore visible only to organization-wide accounting approvers.'
+            'note': 'Journal entries have no branch field yet; branch-assigned staff receive no journal queue entries.'
         })
