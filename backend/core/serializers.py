@@ -579,3 +579,67 @@ class OnlyMemberInfoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Member
         fields = ['id', 'member_no', 'full_name', 'phone', 'gender', 'branch', 'branch_name', 'samity', 'samity_name', 'status', 'approval_status']
+
+
+from .models import OpeningBalanceBatch, OpeningBalanceLine
+
+class OpeningBalanceLineSerializer(serializers.ModelSerializer):
+    account_code = serializers.CharField(source='account.code', read_only=True)
+    account_name = serializers.CharField(source='account.name', read_only=True)
+    class Meta:
+        model = OpeningBalanceLine
+        fields = ['id', 'account', 'account_code', 'account_name', 'debit', 'credit', 'description']
+        read_only_fields = ['id', 'account_code', 'account_name']
+    def validate(self, attrs):
+        debit = attrs.get('debit', getattr(self.instance, 'debit', Decimal('0.00')))
+        credit = attrs.get('credit', getattr(self.instance, 'credit', Decimal('0.00')))
+        account = attrs.get('account', getattr(self.instance, 'account', None))
+        if (debit > 0 and credit > 0) or (debit == 0 and credit == 0):
+            raise serializers.ValidationError('Enter a positive debit or credit, but not both.')
+        if account and not account.is_active:
+            raise serializers.ValidationError({'account': 'Select an active chart-of-account code.'})
+        return attrs
+
+class OpeningBalanceBatchSerializer(serializers.ModelSerializer):
+    lines = OpeningBalanceLineSerializer(many=True)
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    debit_total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    credit_total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    journal_voucher_no = serializers.CharField(source='journal_entry.voucher_no', read_only=True)
+    class Meta:
+        model = OpeningBalanceBatch
+        fields = ['id', 'branch', 'branch_name', 'as_of_date', 'reference', 'narration', 'status', 'lines', 'debit_total', 'credit_total', 'created_by', 'submitted_by', 'submitted_at', 'posted_by', 'posted_at', 'journal_entry', 'journal_voucher_no', 'created_at']
+        read_only_fields = ['status', 'created_by', 'submitted_by', 'submitted_at', 'posted_by', 'posted_at', 'journal_entry', 'created_at']
+    def validate(self, attrs):
+        user = self.context['request'].user
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        assigned = staff_branch(user)
+        if assigned is False:
+            raise serializers.ValidationError({'branch': 'An active staff profile is required.'})
+        if branch is None:
+            raise serializers.ValidationError({'branch': 'Select a branch.'})
+        if assigned is not None and branch.pk != assigned:
+            raise serializers.ValidationError({'branch': 'You can only manage opening balances for your assigned branch.'})
+        if self.instance and self.instance.status != 'draft':
+            raise serializers.ValidationError('Only draft opening balance batches can be edited.')
+        lines = attrs.get('lines')
+        if lines is not None:
+            if len(lines) < 2:
+                raise serializers.ValidationError({'lines': 'At least two account lines are required.'})
+            account_ids = [line['account'].pk for line in lines]
+            if len(account_ids) != len(set(account_ids)):
+                raise serializers.ValidationError({'lines': 'Each chart-of-account code may appear only once per batch.'})
+        return attrs
+    def create(self, validated_data):
+        lines = validated_data.pop('lines')
+        batch = OpeningBalanceBatch.objects.create(created_by=self.context['request'].user, **validated_data)
+        OpeningBalanceLine.objects.bulk_create([OpeningBalanceLine(batch=batch, **line) for line in lines])
+        return batch
+    def update(self, instance, validated_data):
+        lines = validated_data.pop('lines', None)
+        for key, value in validated_data.items(): setattr(instance, key, value)
+        instance.save()
+        if lines is not None:
+            instance.lines.all().delete()
+            OpeningBalanceLine.objects.bulk_create([OpeningBalanceLine(batch=instance, **line) for line in lines])
+        return instance
