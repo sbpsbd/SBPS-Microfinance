@@ -27,6 +27,7 @@ RESOURCE_ROLES = {
     'LoanRebate': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager', 'accountant'}, 'approve': {'admin', 'accountant'}},
     'LoanWriteOff': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager', 'accountant'}, 'approve': {'admin', 'accountant'}},
     'RecoveryFollowUp': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}},
+    'CollectionTarget': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'manager'}, 'update': {'admin', 'manager'}},
     'LoanRescheduleRequest': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager', 'accountant'}, 'approve': {'admin', 'accountant'}},
     'SavingsProduct': {'read': {'admin', 'manager', 'accountant', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
