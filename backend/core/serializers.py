@@ -749,10 +749,15 @@ class MemberOpeningBalanceBatchSerializer(serializers.ModelSerializer):
                 if line['account_type'] == 'loan' and line['disbursed_on'] > as_of: raise serializers.ValidationError({'lines': 'Loan disbursement date cannot be after the opening date.'})
                 if line['account_type'] == 'savings' and line['opened_on'] > as_of: raise serializers.ValidationError({'lines': 'Savings opening date cannot be after the opening date.'})
         return attrs
+    def _create_line(self, batch, line):
+        line = dict(line)
+        schedule = line.get('schedule', [])
+        line['schedule'] = [{'due_date': item['due_date'].isoformat(), 'principal_due': str(item['principal_due']), 'interest_due': str(item['interest_due'])} for item in schedule]
+        return MemberOpeningBalanceLine.objects.create(batch=batch, **line)
     def create(self, validated_data):
         lines = validated_data.pop('lines')
         batch = MemberOpeningBalanceBatch.objects.create(created_by=self.context['request'].user, **validated_data)
-        for line in lines: MemberOpeningBalanceLine.objects.create(batch=batch, **line)
+        for line in lines: self._create_line(batch, line)
         return batch
     def update(self, instance, validated_data):
         lines = validated_data.pop('lines', None)
@@ -760,5 +765,5 @@ class MemberOpeningBalanceBatchSerializer(serializers.ModelSerializer):
         instance.save()
         if lines is not None:
             instance.lines.all().delete()
-            for line in lines: MemberOpeningBalanceLine.objects.create(batch=instance, **line)
+            for line in lines: self._create_line(instance, line)
         return instance
