@@ -439,3 +439,47 @@ class FamilyGraceRuleSerializer(serializers.ModelSerializer):
         model = FamilyGraceRule
         fields = '__all__'
         read_only_fields = ['updated_at']
+
+
+from .models import WorkingAreaLog
+from django.contrib.auth import get_user_model
+
+
+class StaffProfileSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source='user.username', read_only=True)
+    email = serializers.EmailField(source='user.email', read_only=True)
+    class Meta:
+        model = StaffProfile
+        fields = ['id', 'user', 'username', 'email', 'branch', 'role', 'employee_id', 'designation', 'phone', 'address', 'joined_on', 'employment_status', 'is_active', 'created_at', 'updated_at']
+        read_only_fields = ['created_at', 'updated_at']
+    def validate(self, attrs):
+        user = attrs.get('user', getattr(self.instance, 'user', None))
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and branch and branch.pk != allowed):
+            raise serializers.ValidationError({'branch': 'You cannot assign employees outside your branch.'})
+        if self.instance and user and user.pk != self.instance.user_id:
+            raise serializers.ValidationError({'user': 'Employee login account cannot be changed.'})
+        return attrs
+
+
+class WorkingAreaLogSerializer(serializers.ModelSerializer):
+    employee_username = serializers.CharField(source='employee.username', read_only=True)
+    samity_code = serializers.CharField(source='samity.code', read_only=True)
+    class Meta:
+        model = WorkingAreaLog
+        fields = ['id', 'employee', 'employee_username', 'branch', 'samity', 'samity_code', 'work_date', 'area_name', 'activity', 'start_time', 'end_time', 'member_visits', 'latitude', 'longitude', 'notes', 'status', 'reviewed_by', 'reviewed_at', 'created_at']
+        read_only_fields = ['employee', 'status', 'reviewed_by', 'reviewed_at', 'created_at']
+    def validate(self, attrs):
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        samity = attrs.get('samity', getattr(self.instance, 'samity', None))
+        start = attrs.get('start_time', getattr(self.instance, 'start_time', None))
+        end = attrs.get('end_time', getattr(self.instance, 'end_time', None))
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and branch and branch.pk != allowed):
+            raise serializers.ValidationError({'branch': 'You cannot log work outside your assigned branch.'})
+        if samity and branch and samity.branch_id != branch.pk:
+            raise serializers.ValidationError({'samity': 'Samity must belong to the selected branch.'})
+        if start and end and end <= start:
+            raise serializers.ValidationError({'end_time': 'End time must be later than start time.'})
+        return attrs
