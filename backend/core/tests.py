@@ -297,7 +297,7 @@ class BankReconciliationTests(TestCase):
         self.assertIsNone(self.statement.matched_journal_line_id)
 
 
-from .models import Designation, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, Investor, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule
+from .models import LoanProduct, Designation, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, Investor, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule
 from .serializers import HolidaySerializer, AccountMappingSerializer
 from .views import DesignationViewSet, LoanPurposeViewSet, ProcessConfigViewSet
 
