@@ -2018,7 +2018,7 @@ class MemberOpeningBalanceBatchViewSet(viewsets.ModelViewSet):
         if batch.status != 'submitted': raise ValidationError('Only submitted member opening batches can be posted.')
         if batch.created_by_id == request.user.id or batch.submitted_by_id == request.user.id:
             raise ValidationError('Maker-checker rule: the creator/submitting user cannot post this batch.')
-        lines = list(batch.lines.select_for_update().select_related('member', 'loan_product', 'savings_product'))
+        lines = list(batch.lines.select_for_update())
         now = timezone.now()
         for line in lines:
             if line.account_type == 'loan':
