@@ -154,7 +154,7 @@ class RepaymentInputSerializer(serializers.Serializer):
     reference = serializers.CharField(max_length=100, required=False, allow_blank=True)
 
 
-from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine
+from .models import SavingsProduct, SavingsAccount, SavingsTransaction, SavingsScheme, SavingsMaturityQuote, ChartOfAccount, JournalEntry, JournalLine
 
 class LoanAdvanceReceiptSerializer(serializers.ModelSerializer):
     loan_account_no = serializers.CharField(source='loan.account_no', read_only=True)
@@ -223,6 +223,42 @@ class SavingsPostingSerializer(serializers.Serializer):
     transaction_date = serializers.DateField()
     channel = serializers.ChoiceField(choices=['cash','bank','bkash','nagad','other'])
     reference = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+class SavingsSchemeSerializer(serializers.ModelSerializer):
+    account_no=serializers.CharField(source='account.account_no',read_only=True)
+    maturity_date=serializers.DateField(read_only=True)
+    class Meta:
+        model=SavingsScheme
+        fields=['id','account','account_no','installment_amount','frequency','installment_count','start_date','annual_interest_rate','maturity_date','status','created_by','created_at']
+        read_only_fields=['status','created_by','created_at','annual_interest_rate']
+    def validate(self,attrs):
+        account=attrs.get('account'); start=attrs.get('start_date'); user=self.context['request'].user
+        allowed=staff_branch(user)
+        if account:
+            if account.status!='active' or not account.product.is_active: raise serializers.ValidationError({'account':'Choose an active savings account and product.'})
+            if allowed is False or (allowed is not None and account.member.branch_id!=allowed): raise serializers.ValidationError({'account':'You cannot create a scheme for another branch.'})
+            if hasattr(account,'scheme'): raise serializers.ValidationError({'account':'This savings account already has a scheme.'})
+            if account.balance!=0: raise serializers.ValidationError({'account':'A DPS scheme must start on a zero-balance savings account.'})
+        if attrs.get('installment_amount',0)<=0: raise serializers.ValidationError({'installment_amount':'Installment amount must be positive.'})
+        if attrs.get('installment_count',0)<1: raise serializers.ValidationError({'installment_count':'Term must contain at least one installment.'})
+        if start and start>timezone.localdate(): raise serializers.ValidationError({'start_date':'Start date cannot be in the future.'})
+        if account and start and start<account.opened_on: raise serializers.ValidationError({'start_date':'Scheme cannot start before account opening.'})
+        if attrs.get('frequency') not in ('weekly','monthly'): raise serializers.ValidationError({'frequency':'Select weekly or monthly frequency.'})
+        return attrs
+    def create(self,validated_data):
+        validated_data['annual_interest_rate']=validated_data['account'].product.annual_interest_rate
+        validated_data['created_by']=self.context['request'].user
+        return super().create(validated_data)
+
+
+class SavingsMaturityQuoteSerializer(serializers.ModelSerializer):
+    account_no=serializers.CharField(source='scheme.account.account_no',read_only=True)
+    member_no=serializers.CharField(source='scheme.account.member.member_no',read_only=True)
+    class Meta:
+        model=SavingsMaturityQuote
+        fields=['id','scheme','account_no','member_no','quote_date','principal_amount','accrued_interest','maturity_amount','status','created_by','created_at','approved_by','approved_at','paid_by','paid_at','payout_transaction','interest_transaction']
+        read_only_fields=fields
+
 
 class ChartOfAccountSerializer(serializers.ModelSerializer):
     class Meta:
