@@ -2,6 +2,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -579,7 +580,7 @@ class BankStatementLineViewSet(viewsets.ModelViewSet):
             journal_line_id = int(request.data.get('journal_line_id'))
         except (TypeError, ValueError):
             raise ValidationError({'journal_line_id': 'Provide a valid posted journal line ID.'})
-        journal_line = JournalLine.objects.select_for_update().select_related('entry', 'account').get(pk=journal_line_id)
+        journal_line = get_object_or_404(JournalLine.objects.select_for_update().select_related('entry', 'account'), pk=journal_line_id)
         if journal_line.entry.status != 'posted':
             raise ValidationError('Only posted general-ledger lines can be matched.')
         if journal_line.account_id != statement.bank_account_id:
