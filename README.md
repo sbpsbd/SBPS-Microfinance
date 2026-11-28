@@ -128,3 +128,12 @@ This import creates **subledger records only** and deliberately does not create 
 - Configure an active liability account in Django Admin under Accounting Settings as **Loan advance liability account** before recording receipts or applying advances. Existing Accounting Settings records may leave this new optional mapping blank until configured.
 - Advance receipts and adjustments are separate immutable records; the original receipt is not edited. Repeated applications are bounded by the locked unapplied balance and remaining future installment amount.
 - This phase implements advance receipts and future installment adjustment only. Rebate and write-off workflows are not yet implemented; do not use journal reversals as a substitute for subledger adjustments.
+
+
+## Phase 12.4 — Loan rebate and principal write-off
+
+- `/api/loan-rebates/`: create a pending rebate request with loan, unique reference, unpaid-interest amount, effective date, and mandatory reason. Only a different authorized staff member can approve or reject it using `/{id}/approve/` or `/{id}/reject/`.
+- Approved rebates reduce only unpaid scheduled interest, oldest due installment first. Already collected interest is never reduced. Under this application's cash-basis interest recognition (interest income is credited when repayment is collected), waiving uncollected interest does not create a GL journal; the allocation and audit event are retained.
+- `/api/loan-writeoffs/`: create a pending principal write-off request. Approval allocates against unpaid scheduled principal, oldest due installment first, and posts debit to the configured `loan_writeoff_expense_account` and credit to `loan_receivable_account`. Configure an active **Expense** chart-of-account for the write-off mapping before approval.
+- Both workflows are branch-scoped, immutable after creation, maker-checker controlled, and record approval/rejection identities, timestamps, reason, allocations and audit events. Write-off is principal-only; unpaid interest concession is handled by the separate rebate workflow.
+- These are subledger schedule adjustments, not regulator-specific MRA write-off classifications. Confirm policy, provisioning, and reporting treatment with SBPS's accountant before production use.
