@@ -755,7 +755,7 @@ class LoanApprovalCeilingWorkflowTests(TestCase):
 
 
 from .models import LoanAccount, Installment, Repayment, SavingsAccount, SavingsTransaction, LoanProduct, SavingsProduct
-from .views import LoanAccountViewSet, SavingsAccountViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, RecoveryPerformanceReportView
+from .views import LoanAccountViewSet, SavingsAccountViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, RecoveryPerformanceReportView, PortfolioRiskReportView
 
 
 class CollectionValidationTests(TestCase):
@@ -1245,3 +1245,37 @@ class CollectionTargetPerformanceTests(LoanAdvanceWorkflowTests):
         force_authenticate(request,user=self.user)
         response=CollectionTargetViewSet.as_view({'post':'create'})(request)
         self.assertEqual(response.status_code,400)
+
+
+class PortfolioRiskReportTests(LoanAdvanceWorkflowTests):
+    def test_par_uses_full_loan_principal_for_any_overdue_installment(self):
+        today=timezone.localdate()
+        first=self.loan_account.installments.get(number=1)
+        first.due_date=today-timedelta(days=45)
+        first.save(update_fields=['due_date'])
+        request=self.factory.get('/api/reports/portfolio-risk/',{'as_of':today.isoformat(),'include_loans':'true'})
+        force_authenticate(request,user=self.user)
+        response=PortfolioRiskReportView.as_view()(request)
+        self.assertEqual(response.status_code,200,response.data)
+        data=response.data
+        self.assertEqual(data['portfolio']['gross_principal_outstanding'],Decimal('1000.00'))
+        self.assertEqual(data['portfolio']['overdue_total'],Decimal('550.00'))
+        self.assertEqual(data['par']['par30']['principal_at_risk'],Decimal('1000.00'))
+        self.assertEqual(data['par']['par30']['percentage'],Decimal('100.00'))
+        self.assertEqual(data['par']['par60']['percentage'],Decimal('0.00'))
+        self.assertEqual(data['risk_classification']['30_59_days']['loan_count'],1)
+        self.assertEqual(data['loans'][0]['days_past_due'],45)
+        self.assertEqual(data['loans'][0]['risk_classification'],'30_59_days')
+
+    def test_current_loan_is_not_in_par_and_invalid_as_of_is_rejected(self):
+        today=timezone.localdate()
+        request=self.factory.get('/api/reports/portfolio-risk/',{'as_of':today.isoformat()})
+        force_authenticate(request,user=self.user)
+        response=PortfolioRiskReportView.as_view()(request)
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(response.data['par']['par1']['loan_count'],0)
+        self.assertEqual(response.data['risk_classification']['current']['loan_count'],1)
+        invalid=self.factory.get('/api/reports/portfolio-risk/',{'as_of':'not-a-date'})
+        force_authenticate(invalid,user=self.user)
+        rejected=PortfolioRiskReportView.as_view()(invalid)
+        self.assertEqual(rejected.status_code,400)
