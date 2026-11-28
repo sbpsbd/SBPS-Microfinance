@@ -396,7 +396,9 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
 from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry
 from .serializers import SavingsProductSerializer, SavingsAccountSerializer, SavingsPostingSerializer, ChartOfAccountSerializer, JournalEntrySerializer
 
-class LoanAdvanceReceiptViewSet(viewsets.ReadOnlyModelViewSet):
+class LoanAdvanceReceiptViewSet(viewsets.ModelViewSet):
+    # These records are append-only: allow listing, retrieval and controlled creation/actions only.
+    http_method_names = ['get', 'post', 'head', 'options']
     queryset = LoanAdvanceReceipt.objects.select_related('loan__application__member','received_by').prefetch_related('adjustments').order_by('-received_on','-created_at')
     serializer_class = LoanAdvanceReceiptSerializer
     permission_classes = [SBPSPermission]
@@ -505,7 +507,9 @@ class LoanAdvanceReceiptViewSet(viewsets.ReadOnlyModelViewSet):
         }, status=status.HTTP_200_OK)
 
 
-class LoanRebateViewSet(viewsets.ReadOnlyModelViewSet):
+class LoanRebateViewSet(viewsets.ModelViewSet):
+    # These records are append-only: allow listing, retrieval and controlled creation/actions only.
+    http_method_names = ['get', 'post', 'head', 'options']
     queryset = LoanRebate.objects.select_related('loan__application__member','requested_by','approved_by').prefetch_related('allocations').order_by('-requested_at')
     serializer_class = LoanRebateSerializer
     permission_classes = [SBPSPermission]
@@ -576,7 +580,9 @@ class LoanRebateViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(self.get_serializer(rebate).data)
 
 
-class LoanWriteOffViewSet(viewsets.ReadOnlyModelViewSet):
+class LoanWriteOffViewSet(viewsets.ModelViewSet):
+    # These records are append-only: allow listing, retrieval and controlled creation/actions only.
+    http_method_names = ['get', 'post', 'head', 'options']
     queryset = LoanWriteOff.objects.select_related('loan__application__member','requested_by','approved_by','journal_entry').prefetch_related('allocations').order_by('-requested_at')
     serializer_class = LoanWriteOffSerializer
     permission_classes = [SBPSPermission]
