@@ -17,8 +17,9 @@
 ## Phase 3: Finance and compliance
 - [ ] Automatically post loan disbursements, loan repayments, savings deposits/withdrawals and fees to the general ledger.
 - [ ] Cash/bank books, vouchers, bank reconciliation and teller close.
-- [ ] Savings interest accrual/payment, trial balance, income/expense and financial statements.
-- [ ] MRA/PKSF reporting templates and reconciliation controls.
+- [x] Trial balance, income/expenditure, balance sheet, account ledger and selected-account cashbook report API foundation.
+- [ ] Savings interest accrual/payment and financial statement validation.
+- [ ] Branch-wise reports, MRA/PKSF reporting templates and reconciliation controls.
 
 ## Phase 4: Field operations
 - [ ] Android field workflows and secure offline collection queue.
