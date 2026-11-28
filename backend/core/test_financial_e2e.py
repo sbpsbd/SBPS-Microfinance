@@ -520,3 +520,151 @@ class FinancialLifecycleEndToEndTests(TestCase):
             1,
         )
 
+
+
+    def create_finance_reviewer(self):
+        reviewer = get_user_model().objects.create_user(username="finance-e2e-independent-reviewer")
+        StaffProfile.objects.create(user=reviewer, role="accountant", branch=None)
+        return reviewer
+
+    def test_advance_receipt_application_releases_liability_and_posts_balanced_gl(self):
+        from django.urls import reverse
+
+        loan = self.create_active_loan("advance")
+        advance_liability = ChartOfAccount.objects.create(
+            code="E2E-220", name="Loan Advance Liability", account_type="liability"
+        )
+        settings = AccountingSettings.objects.get(pk=1)
+        settings.loan_advance_liability_account = advance_liability
+        settings.save()
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        today = timezone.localdate()
+        created = client.post(
+            reverse("loan-advance-receipt-list"),
+            {
+                "loan": loan.pk, "receipt_no": "E2E-ADV-001", "amount": "100.00",
+                "received_on": today.isoformat(), "payment_channel": "bank",
+                "reference": "Advance lifecycle test",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        receipt_id = created.data["id"]
+        applied = client.post(
+            reverse("loan-advance-receipt-apply", kwargs={"pk": receipt_id}),
+            {"amount": "100.00", "adjusted_on": today.isoformat()},
+            format="json",
+        )
+        self.assertEqual(applied.status_code, 200, applied.data)
+        self.assertEqual(Decimal(str(applied.data["available_balance"])), Decimal("0.00"))
+        self.assertEqual(self.gl_net(advance_liability), Decimal("0.00"))
+        self.assertTrue(JournalEntry.objects.filter(
+            source_reference=f"loan_advance_receipt:{receipt_id}", status="posted"
+        ).exists())
+        self.assertTrue(JournalEntry.objects.filter(
+            source_reference__startswith=f"loan_advance_apply:{receipt_id}:", status="posted"
+        ).exists())
+        self.assert_all_posted_journals_balance()
+
+    def test_principal_writeoff_requires_independent_approval_and_reconciles_gl(self):
+        from django.urls import reverse
+
+        loan = self.create_active_loan("writeoff")
+        expense = ChartOfAccount.objects.create(
+            code="E2E-510", name="Loan Write-off Expense", account_type="expense"
+        )
+        settings = AccountingSettings.objects.get(pk=1)
+        settings.loan_writeoff_expense_account = expense
+        settings.save()
+        before = sum(
+            (row.principal_due - row.principal_paid for row in loan.installments.all()),
+            Decimal("0.00"),
+        )
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        today = timezone.localdate()
+        requested = client.post(
+            reverse("loan-writeoff-list"),
+            {
+                "loan": loan.pk, "reference": "E2E-WO-001", "principal_amount": "100.00",
+                "reason": "End-to-end controlled write-off test", "effective_on": today.isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(requested.status_code, 201, requested.data)
+        writeoff_id = requested.data["id"]
+        self.assertEqual(requested.data["status"], "pending")
+        reviewer = self.create_finance_reviewer()
+        client.force_authenticate(user=reviewer)
+        approved = client.post(
+            reverse("loan-writeoff-approve", kwargs={"pk": writeoff_id}), {}, format="json"
+        )
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(approved.data["status"], "approved")
+        loan.refresh_from_db()
+        after = sum(
+            (row.principal_due - row.principal_paid for row in loan.installments.all()),
+            Decimal("0.00"),
+        )
+        self.assertEqual(after, before - Decimal("100.00"))
+        self.assertEqual(self.gl_net(self.loan_gl), after)
+        self.assertEqual(self.gl_net(expense), Decimal("100.00"))
+        self.assert_all_posted_journals_balance()
+
+    def test_loan_repayment_reversal_restores_schedule_and_posts_opposite_journal(self):
+        from django.urls import reverse
+
+        loan = self.create_active_loan("reversal")
+        collected = self.collect_amount(loan, "E2E-REV-RCPT-001", Decimal("100.00"))
+        self.assertEqual(collected.status_code, 201, collected.data)
+        repayment = loan.repayments.get(receipt_no="E2E-REV-RCPT-001")
+        before_reverse = sum(
+            (row.principal_due - row.principal_paid for row in loan.installments.all()),
+            Decimal("0.00"),
+        )
+        reviewer = self.create_finance_reviewer()
+        client = APIClient()
+        client.force_authenticate(user=reviewer)
+        response = client.post(
+            reverse("loan-account-reverse-repayment", kwargs={"pk": loan.pk}),
+            {"repayment_id": repayment.pk, "reason": "E2E reversal verification"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        loan.refresh_from_db()
+        self.assertEqual(loan.status, "active")
+        after_reverse = sum(
+            (row.principal_due - row.principal_paid for row in loan.installments.all()),
+            Decimal("0.00"),
+        )
+        self.assertGreater(after_reverse, before_reverse)
+        self.assertEqual(after_reverse, self.gl_net(self.loan_gl))
+        self.assertTrue(JournalEntry.objects.filter(
+            reversal_of_id=JournalEntry.objects.get(source_reference=f"loan_repayment:{repayment.pk}").pk,
+            status="posted",
+        ).exists())
+        self.assert_all_posted_journals_balance()
+
+    def test_savings_deposit_reversal_requires_independent_user_and_restores_balance(self):
+        from django.urls import reverse
+
+        account = self.create_savings_account("REVERSAL")
+        deposited = self.savings_transaction(
+            account, "E2E-SV-REV-DEP-001", "deposit", "250.00"
+        )
+        self.assertEqual(deposited.status_code, 201, deposited.data)
+        original = account.transactions.get(transaction_no="E2E-SV-REV-DEP-001")
+        reviewer = self.create_finance_reviewer()
+        client = APIClient()
+        client.force_authenticate(user=reviewer)
+        response = client.post(
+            reverse("savings-account-reverse-transaction", kwargs={"pk": account.pk}),
+            {"transaction_id": original.pk, "reason": "E2E savings reversal verification"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        account.refresh_from_db()
+        self.assertEqual(account.balance, Decimal("0.00"))
+        self.assertTrue(hasattr(original, "transaction_reversal"))
+        self.assert_all_posted_journals_balance()
