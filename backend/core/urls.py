@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from .views import (
-    HealthView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, MemberApprovalViewSet, MemberPassbookAdminViewSet, OnlyMembersInfoViewSet,
+    HealthView, SubledgerReconciliationReportView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, MemberApprovalViewSet, MemberPassbookAdminViewSet, OnlyMembersInfoViewSet,
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet, LoanAdvanceReceiptViewSet, LoanRebateViewSet, LoanWriteOffViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, LoanProvisioningView, LoanInsuranceView, RecoveryPerformanceReportView, PortfolioRiskReportView,
     SavingsProductViewSet, SavingsAccountViewSet, SavingsSchemeViewSet, SavingsMaturityQuoteViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
@@ -57,6 +57,7 @@ urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
     path('approvals/queue/', ApprovalQueueView.as_view(), name='approval-queue'),
     path('reports/bank-reconciliation/', BankReconciliationReportView.as_view(), name='bank-reconciliation-summary'),
+    path('reports/subledger-reconciliation/', SubledgerReconciliationReportView.as_view(), name='subledger-reconciliation'),
     path('reports/mra/<slug:report_key>/', MRADataReportView.as_view(), name='mra-data-report'),
     path('reports/pksf-financial/<slug:report_key>/', PKSFFinancialReportView.as_view(), name='pksf-financial-report'),
     path('reports/pksf/<slug:report_key>/', PKSFDataReportView.as_view(), name='pksf-data-report'),
