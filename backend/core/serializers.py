@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Branch, Organization, StaffProfile, Samity, Member
+from .models import Branch, Organization, StaffProfile, Samity, Member, BankStatementLine, ChartOfAccount
 from .permissions import staff_branch
 
 class BranchSerializer(serializers.ModelSerializer):
@@ -301,3 +301,33 @@ class FieldCollectionSubmitSerializer(serializers.Serializer):
 class FieldCollectionVerifySerializer(serializers.Serializer):
     cash_received = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+
+class BankStatementLineSerializer(serializers.ModelSerializer):
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    bank_account_code = serializers.CharField(source='bank_account.code', read_only=True)
+    matched = serializers.BooleanField(source='is_matched', read_only=True)
+
+    class Meta:
+        model = BankStatementLine
+        fields = ['id', 'branch', 'branch_name', 'bank_account', 'bank_account_code',
+                  'transaction_date', 'external_reference', 'description', 'amount',
+                  'matched', 'matched_journal_line', 'matched_by', 'matched_at', 'created_by', 'created_at']
+        read_only_fields = ['matched_journal_line', 'matched_by', 'matched_at', 'created_by', 'created_at']
+
+    def validate(self, attrs):
+        user = self.context['request'].user
+        assigned = staff_branch(user)
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        account = attrs.get('bank_account', getattr(self.instance, 'bank_account', None))
+        if assigned is False:
+            raise serializers.ValidationError({'branch': 'An active staff profile is required.'})
+        if assigned is not None and branch and branch.pk != assigned:
+            raise serializers.ValidationError({'branch': 'You can only reconcile your assigned branch.'})
+        if account and (account.account_type != 'asset' or not account.is_active):
+            raise serializers.ValidationError({'bank_account': 'Select an active bank asset account.'})
+        if attrs.get('amount', getattr(self.instance, 'amount', 0)) == 0:
+            raise serializers.ValidationError({'amount': 'Statement amount cannot be zero.'})
+        if self.instance and self.instance.matched_journal_line_id:
+            raise serializers.ValidationError('A matched statement line cannot be edited.')
+        return attrs
