@@ -189,3 +189,13 @@ Provisioning is policy-driven. Administrators/accountants create an effective-da
 - `GET /api/provisioning/runs/{run_id}/` — retrieve run and loan-level lines
 
 The configured rates are SBPS management policy inputs, not claimed MRA/PKSF regulatory rates. DPD is the maximum overdue age across unpaid installments; provision is calculated on outstanding principal only. This is a management register, not an official classified-loan return. No GL journal is posted and no provision expense/liability is changed. Obtain board/accountant approval of policy, accounting basis, and official regulatory mapping before production use.
+
+
+## Phase 12.10 — loan insurance and borrower-protection claims
+
+- `/api/insurance/products/` — administrators/accountants configure cover products with provider, coverage and premium amounts. Values are organization-entered commercial terms, not an asserted insurance offer.
+- `/api/insurance/enrollments/` — authorized staff enroll a disbursed loan in an active product for a defined coverage period. One enrollment per loan is allowed; coverage and premium amounts are snapshotted at enrollment.
+- `/api/insurance/claims/` — submit claims against an active enrollment. Incident date must fall within the coverage period and requested amount cannot exceed cover.
+- `POST /api/insurance/claims/{id}/` with `{"action":"approve","approved_amount":1000}`, `{"action":"reject","reason":"..."}`, or `{"action":"pay","payment_reference":"..."}` manages independent review and payment recording.
+- Claim submitter cannot review their own claim; claim approver cannot record payment. Branch staff are restricted to their own branch. Audit events record product, enrollment, submission, review and payment actions.
+- This is an internal tracking workflow. It does not connect to an insurer, verify documents, collect premiums, settle claims externally, reduce loan balances, or post GL entries. Store evidence in an approved secure document system and retain only its reference here. Obtain insurer terms and legal/compliance approval before offering coverage to members.
