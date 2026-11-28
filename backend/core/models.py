@@ -63,3 +63,72 @@ class Member(models.Model):
     class Meta:
         ordering = ['member_no']
     def __str__(self): return f'{self.member_no} - {self.full_name}'
+
+
+class LoanProduct(models.Model):
+    METHODS = [('flat','Flat rate'),('reducing','Reducing balance')]
+    FREQUENCIES = [('weekly','Weekly'),('monthly','Monthly')]
+    name = models.CharField(max_length=120, unique=True)
+    code = models.CharField(max_length=30, unique=True)
+    interest_method = models.CharField(max_length=12, choices=METHODS, default='flat')
+    annual_interest_rate = models.DecimalField(max_digits=7, decimal_places=4)
+    frequency = models.CharField(max_length=10, choices=FREQUENCIES, default='weekly')
+    min_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    max_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    min_periods = models.PositiveSmallIntegerField(default=1)
+    max_periods = models.PositiveSmallIntegerField(default=52)
+    is_active = models.BooleanField(default=True)
+    def __str__(self): return f'{self.code} - {self.name}'
+
+class LoanApplication(models.Model):
+    STATUSES = [('submitted','Submitted'),('approved','Approved'),('rejected','Rejected'),('disbursed','Disbursed')]
+    member = models.ForeignKey(Member, on_delete=models.PROTECT, related_name='loan_applications')
+    product = models.ForeignKey(LoanProduct, on_delete=models.PROTECT, related_name='applications')
+    requested_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    requested_periods = models.PositiveSmallIntegerField()
+    purpose = models.TextField()
+    status = models.CharField(max_length=12, choices=STATUSES, default='submitted')
+    applied_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_applications_created')
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_applications_reviewed')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self): return f'Application #{self.pk} - {self.member.member_no}'
+
+class LoanAccount(models.Model):
+    STATUSES = [('active','Active'),('closed','Closed')]
+    application = models.OneToOneField(LoanApplication, on_delete=models.PROTECT, related_name='loan_account')
+    account_no = models.CharField(max_length=50, unique=True)
+    principal_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    total_interest = models.DecimalField(max_digits=14, decimal_places=2)
+    disbursed_on = models.DateField()
+    status = models.CharField(max_length=10, choices=STATUSES, default='active')
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self): return self.account_no
+
+class Installment(models.Model):
+    STATUSES = [('pending','Pending'),('partial','Partial'),('paid','Paid')]
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='installments')
+    number = models.PositiveSmallIntegerField()
+    due_date = models.DateField()
+    principal_due = models.DecimalField(max_digits=14, decimal_places=2)
+    interest_due = models.DecimalField(max_digits=14, decimal_places=2)
+    principal_paid = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    interest_paid = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    status = models.CharField(max_length=10, choices=STATUSES, default='pending')
+    class Meta:
+        ordering = ['due_date','number']
+        constraints = [models.UniqueConstraint(fields=['loan','number'], name='unique_loan_installment_number')]
+    @property
+    def outstanding(self): return (self.principal_due - self.principal_paid) + (self.interest_due - self.interest_paid)
+
+class Repayment(models.Model):
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='repayments')
+    receipt_no = models.CharField(max_length=60, unique=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    received_on = models.DateField()
+    payment_channel = models.CharField(max_length=20, choices=[('cash','Cash'),('bank','Bank'),('bkash','bKash'),('nagad','Nagad'),('other','Other')], default='cash')
+    reference = models.CharField(max_length=100, blank=True)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self): return self.receipt_no
