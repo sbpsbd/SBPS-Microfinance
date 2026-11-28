@@ -203,6 +203,7 @@ class AccountingSettings(models.Model):
     cash_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_cash_settings')
     bank_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_bank_settings')
     mobile_money_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_mobile_settings')
+    other_receipts_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_other_receipts_settings')
     loan_receivable_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_settings')
     loan_interest_income_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_interest_settings')
     member_savings_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_savings_settings')
