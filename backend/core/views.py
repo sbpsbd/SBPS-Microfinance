@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -78,7 +78,7 @@ class HealthView(APIView):
     def get(self, request):
         return Response({'service':'SBPS Microfinance API','status':'ok','phase':'loan-management'})
 
-class BranchViewSet(viewsets.ReadOnlyModelViewSet):
+class BranchViewSet(viewsets.ModelViewSet):
     queryset = Branch.objects.filter(is_active=True).order_by('name')
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
     serializer_class = BranchSerializer
@@ -1670,3 +1670,83 @@ class ApplicationSettingViewSet(SetupMasterViewSet):
 class FamilyGraceRuleViewSet(SetupMasterViewSet):
     queryset = FamilyGraceRule.objects.select_related('loan_product').all()
     serializer_class = FamilyGraceRuleSerializer
+
+
+class BranchSamityViewSet(SamityViewSet):
+    """Branch-specific Samity view using the same canonical records."""
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = self.request.query_params.get('branch')
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
+        return queryset
+
+
+class EmployeeViewSet(viewsets.ModelViewSet):
+    queryset = StaffProfile.objects.select_related('user', 'branch', 'designation').all().order_by('employee_id', 'user__username')
+    serializer_class = StaffProfileSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    search_fields = ['employee_id', 'user__username', 'user__first_name', 'user__last_name', 'phone']
+    filterset_fields = ['branch', 'role', 'designation', 'employment_status', 'is_active']
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user)
+    def perform_create(self, serializer):
+        profile = serializer.save()
+        record_audit(self.request.user, 'employee.created', profile, {'employee_id': profile.employee_id})
+    def perform_update(self, serializer):
+        profile = serializer.save()
+        record_audit(self.request.user, 'employee.updated', profile, {'employee_id': profile.employee_id})
+
+
+class WorkingAreaLogViewSet(viewsets.ModelViewSet):
+    queryset = WorkingAreaLog.objects.select_related('employee', 'branch', 'samity', 'reviewed_by').all()
+    serializer_class = WorkingAreaLogSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    filterset_fields = ['branch', 'samity', 'employee', 'work_date', 'status']
+    search_fields = ['area_name', 'activity', 'employee__username', 'samity__code']
+    def get_queryset(self):
+        queryset = scope_queryset(super().get_queryset(), self.request.user)
+        profile = getattr(self.request.user, 'staffprofile', None)
+        if profile and profile.role == 'field_officer':
+            queryset = queryset.filter(employee=self.request.user)
+        return queryset
+    def perform_create(self, serializer):
+        profile = getattr(self.request.user, 'staffprofile', None)
+        if not self.request.user.is_superuser and (not profile or not profile.is_active or not profile.branch_id):
+            raise ValidationError('An active branch-assigned employee profile is required.')
+        branch = serializer.validated_data['branch']
+        if not self.request.user.is_superuser and profile.branch_id != branch.pk:
+            raise ValidationError('You can only record work in your assigned branch.')
+        log = serializer.save(employee=self.request.user)
+        record_audit(self.request.user, 'working_area_log.created', log, {'work_date': str(log.work_date), 'branch_id': log.branch_id})
+    def perform_update(self, serializer):
+        if self.get_object().status != 'draft':
+            raise ValidationError('Only draft working logs can be edited.')
+        log = serializer.save()
+        record_audit(self.request.user, 'working_area_log.updated', log, {'work_date': str(log.work_date)})
+    @action(detail=True, methods=['post'])
+    def submit(self, request, pk=None):
+        log = self.get_object()
+        if log.status != 'draft':
+            raise ValidationError('Only draft working logs can be submitted.')
+        if log.employee_id != request.user.id:
+            raise ValidationError('Only the employee who created this log can submit it.')
+        log.status = 'submitted'
+        log.save(update_fields=['status'])
+        record_audit(request.user, 'working_area_log.submitted', log)
+        return Response(self.get_serializer(log).data)
+    @action(detail=True, methods=['post'])
+    def approve(self, request, pk=None):
+        log = self.get_object()
+        if log.status != 'submitted':
+            raise ValidationError('Only submitted working logs can be approved.')
+        if log.employee_id == request.user.id:
+            raise ValidationError('Employees cannot approve their own working logs.')
+        log.status = 'approved'
+        log.reviewed_by = request.user
+        log.reviewed_at = timezone.now()
+        log.save(update_fields=['status', 'reviewed_by', 'reviewed_at'])
+        record_audit(request.user, 'working_area_log.approved', log)
+        return Response(self.get_serializer(log).data)
