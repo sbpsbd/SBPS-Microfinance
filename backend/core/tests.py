@@ -431,7 +431,7 @@ class OfficeModuleAPITests(TestCase):
 
 from rest_framework.test import APIRequestFactory, force_authenticate
 from .models import Member, MemberGroup, MemberCategory, MemberPassbookStock, MemberPassbook, MemberDetail
-from .serializers import MemberGroupSerializer
+from .serializers import MemberGroupSerializer, MemberDetailSerializer, MemberPassbookSerializer
 from .views import MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, OnlyMembersInfoViewSet
 
 
@@ -492,3 +492,14 @@ class MemberModuleAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(any(row['member_no'] == 'MB-003' for row in response.data))
         self.assertEqual(detail.member_id, member.pk)
+
+    def test_member_details_and_passbook_cannot_cross_branch(self):
+        other_branch = Branch.objects.create(organization=self.org, name='Restricted Office', code='MEM-03')
+        other_member = Member.objects.create(branch=other_branch, member_no='MB-004', full_name='Other Branch Member', approval_status='approved')
+        detail_serializer = MemberDetailSerializer(data={'member': other_member.pk, 'village': 'Other Village'}, context={'request': type('Request', (), {'user': self.officer})()})
+        self.assertFalse(detail_serializer.is_valid())
+        self.assertIn('member', detail_serializer.errors)
+        stock = MemberPassbookStock.objects.create(branch=other_branch, stock_reference='PB-OTHER', serial_start=1, serial_end=1, received_on=date(2026, 11, 28), received_quantity=1, created_by=self.admin)
+        passbook_serializer = MemberPassbookSerializer(data={'member': other_member.pk, 'stock': stock.pk, 'serial_no': 1, 'issued_on': '2026-11-28'}, context={'request': type('Request', (), {'user': self.officer})()})
+        self.assertFalse(passbook_serializer.is_valid())
+        self.assertIn('member', passbook_serializer.errors)
