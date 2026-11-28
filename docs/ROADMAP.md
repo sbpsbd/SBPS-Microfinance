@@ -7,9 +7,10 @@
 - Define organization, branch, user, role, and audit foundations.
 
 ## Phase 2: Core operations
-- Member, group/samity, and staff registration.
-- Loan products, applications, maker-checker approval, disbursement, and repayment schedules.
-- Daily collections, receipts, savings, and member statements.
+- [x] Member and samity model/API foundation.
+- [x] Loan products, applications, approval/rejection, disbursement schedules, repayment receipts and installment allocation foundation.
+- [ ] Daily field collection interface, savings transactions, member statements, reversals and cashbook posting.
+- [ ] Production-grade role permissions and complete maker-checker controls.
 
 ## Phase 3: Finance and compliance
 - Double-entry accounting ledger with balanced journal validation.
