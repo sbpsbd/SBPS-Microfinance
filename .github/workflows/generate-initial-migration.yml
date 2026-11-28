@@ -1,6 +1,13 @@
 name: Generate Initial Database Migration
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/core/**"
+      - "backend/config/**"
+      - "backend/requirements.txt"
+      - ".github/workflows/generate-initial-migration.yml"
   workflow_dispatch:
 
 permissions:
