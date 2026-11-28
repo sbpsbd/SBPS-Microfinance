@@ -63,3 +63,69 @@ class OperationalAccountingTests(TestCase):
                 debit_items=[('cash_account', Decimal('10.00'))],
                 credit_items=[('loan_receivable_account', Decimal('10.00'))],
             )
+
+
+from rest_framework.test import APIRequestFactory, force_authenticate
+from .models import StaffProfile, JournalLine, TellerClose
+from .views import JournalEntryViewSet, TellerCloseViewSet
+
+
+class Phase65ControlTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = get_user_model().objects.create_user(username='phase65-admin')
+        StaffProfile.objects.create(user=self.user, role='admin', branch=None)
+        organization = Organization.objects.create(name='Phase 6.5 Test', short_name='P65')
+        self.branch = Branch.objects.create(organization=organization, name='Test Branch', code='P65')
+        self.cash = ChartOfAccount.objects.create(code='P650', name='Cash', account_type='asset')
+        self.loan = ChartOfAccount.objects.create(code='P651', name='Loan receivable', account_type='asset')
+        self.income = ChartOfAccount.objects.create(code='P652', name='Interest income', account_type='income')
+        self.liability = ChartOfAccount.objects.create(code='P653', name='Savings liability', account_type='liability')
+        self.bank = ChartOfAccount.objects.create(code='P654', name='Bank', account_type='asset')
+        self.mobile = ChartOfAccount.objects.create(code='P655', name='Mobile', account_type='asset')
+        AccountingSettings.objects.create(
+            cash_account=self.cash, bank_account=self.bank, mobile_money_account=self.mobile,
+            other_receipts_account=self.mobile, loan_receivable_account=self.loan,
+            loan_interest_income_account=self.income, member_savings_liability_account=self.liability,
+        )
+
+    def test_reversal_creates_opposite_posted_voucher_and_keeps_original(self):
+        creator = get_user_model().objects.create_user(username='phase65-maker')
+        poster = get_user_model().objects.create_user(username='phase65-checker')
+        original = JournalEntry.objects.create(
+            branch=self.branch, voucher_no='P65-ORIGINAL', entry_date=date(2026, 11, 27),
+            narration='Original test voucher', status='posted', created_by=creator, posted_by=poster,
+        )
+        JournalLine.objects.create(entry=original, account=self.cash, debit=Decimal('75.00'), credit=Decimal('0.00'))
+        JournalLine.objects.create(entry=original, account=self.loan, debit=Decimal('0.00'), credit=Decimal('75.00'))
+        request = self.factory.post(f'/api/journal-entries/{original.pk}/reverse/', {}, format='json')
+        force_authenticate(request, user=self.user)
+        response = JournalEntryViewSet.as_view({'post': 'reverse'})(request, pk=original.pk)
+        self.assertEqual(response.status_code, 201)
+        original.refresh_from_db()
+        reversal = JournalEntry.objects.get(reversal_of=original)
+        self.assertEqual(original.status, 'posted')
+        self.assertEqual(reversal.status, 'posted')
+        self.assertEqual(reversal.lines.get(account=self.cash).credit, Decimal('75.00'))
+        self.assertEqual(reversal.lines.get(account=self.loan).debit, Decimal('75.00'))
+
+    def test_teller_close_calculates_expected_cash_and_variance(self):
+        cashier = get_user_model().objects.create_user(username='phase65-cashier')
+        StaffProfile.objects.create(user=cashier, role='cashier', branch=self.branch)
+        entry = JournalEntry.objects.create(
+            branch=self.branch, voucher_no='P65-CASH-MOVE', entry_date=date(2026, 11, 28),
+            narration='Cash received', status='posted', created_by=self.user, posted_by=self.user,
+        )
+        JournalLine.objects.create(entry=entry, account=self.cash, debit=Decimal('200.00'), credit=Decimal('0.00'))
+        JournalLine.objects.create(entry=entry, account=self.loan, debit=Decimal('0.00'), credit=Decimal('200.00'))
+        payload = {
+            'branch': self.branch.pk, 'business_date': '2026-11-28', 'cash_account': self.cash.pk,
+            'opening_balance': '1000.00', 'counted_balance': '1150.00', 'notes': 'Test count',
+        }
+        request = self.factory.post('/api/teller-closes/', payload, format='json')
+        force_authenticate(request, user=cashier)
+        response = TellerCloseViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 201)
+        close = TellerClose.objects.get(branch=self.branch, business_date=date(2026, 11, 28))
+        self.assertEqual(close.expected_balance, Decimal('1200.00'))
+        self.assertEqual(close.variance, Decimal('-50.00'))
