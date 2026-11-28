@@ -90,3 +90,80 @@ class RepaymentInputSerializer(serializers.Serializer):
     received_on = serializers.DateField()
     payment_channel = serializers.ChoiceField(choices=['cash','bank','bkash','nagad','other'])
     reference = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+
+from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine
+
+class SavingsProductSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SavingsProduct
+        fields = '__all__'
+
+class SavingsTransactionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SavingsTransaction
+        fields = ['id','transaction_no','transaction_type','amount','transaction_date','channel','reference','received_by','created_at']
+        read_only_fields = ['received_by','created_at']
+
+class SavingsAccountSerializer(serializers.ModelSerializer):
+    member_name = serializers.CharField(source='member.full_name', read_only=True)
+    member_no = serializers.CharField(source='member.member_no', read_only=True)
+    balance = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    transactions = SavingsTransactionSerializer(many=True, read_only=True)
+    class Meta:
+        model = SavingsAccount
+        fields = ['id','account_no','member','member_name','member_no','product','opened_on','status','balance','transactions','created_at']
+        read_only_fields = ['created_at']
+
+class SavingsPostingSerializer(serializers.Serializer):
+    transaction_no = serializers.CharField(max_length=60)
+    transaction_type = serializers.ChoiceField(choices=['deposit','withdrawal'])
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0.01)
+    transaction_date = serializers.DateField()
+    channel = serializers.ChoiceField(choices=['cash','bank','bkash','nagad','other'])
+    reference = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+class ChartOfAccountSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ChartOfAccount
+        fields = '__all__'
+
+class JournalLineSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JournalLine
+        fields = ['id','account','debit','credit','description']
+
+class JournalEntrySerializer(serializers.ModelSerializer):
+    lines = JournalLineSerializer(many=True)
+    class Meta:
+        model = JournalEntry
+        fields = ['id','voucher_no','entry_date','narration','status','created_by','posted_by','posted_at','created_at','lines']
+        read_only_fields = ['status','created_by','posted_by','posted_at','created_at']
+    def create(self, validated_data):
+        lines_data = validated_data.pop('lines')
+        entry = JournalEntry.objects.create(created_by=self.context['request'].user, **validated_data)
+        for line in lines_data:
+            JournalLine.objects.create(entry=entry, **line)
+        return entry
+    def update(self, instance, validated_data):
+        if instance.status == 'posted':
+            raise serializers.ValidationError('Posted journal entries cannot be edited.')
+        lines_data = validated_data.pop('lines', None)
+        for key, value in validated_data.items():
+            setattr(instance, key, value)
+        instance.save()
+        if lines_data is not None:
+            instance.lines.all().delete()
+            for line in lines_data:
+                JournalLine.objects.create(entry=instance, **line)
+        return instance
+    def validate_lines(self, value):
+        if len(value) < 2:
+            raise serializers.ValidationError('A journal entry requires at least two lines.')
+        for line in value:
+            debit, credit = line.get('debit',0), line.get('credit',0)
+            if debit and credit:
+                raise serializers.ValidationError('A journal line cannot contain both debit and credit.')
+            if not debit and not credit:
+                raise serializers.ValidationError('Each journal line must contain a debit or credit amount.')
+        return value
