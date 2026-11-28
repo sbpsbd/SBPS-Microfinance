@@ -421,6 +421,32 @@ class SavingsTransaction(models.Model):
     class Meta: ordering = ['-transaction_date','-created_at']
     def __str__(self): return self.transaction_no
 
+
+
+class TransactionReversal(models.Model):
+    """Immutable audit link for an independently performed repayment or savings reversal."""
+    repayment = models.OneToOneField('Repayment', on_delete=models.PROTECT, null=True, blank=True, related_name='transaction_reversal')
+    savings_transaction = models.OneToOneField('SavingsTransaction', on_delete=models.PROTECT, null=True, blank=True, related_name='transaction_reversal')
+    reason = models.TextField()
+    reversed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='sbps_transaction_reversals')
+    reversal_journal = models.OneToOneField('JournalEntry', on_delete=models.PROTECT, related_name='source_transaction_reversal')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(repayment__isnull=False, savings_transaction__isnull=True) |
+                           models.Q(repayment__isnull=True, savings_transaction__isnull=False)),
+                name='transaction_reversal_exactly_one_source',
+            )
+        ]
+        ordering = ['-created_at']
+
+    def __str__(self):
+        source = self.repayment.receipt_no if self.repayment_id else self.savings_transaction.transaction_no
+        return f'Reversal of {source}'
+
+
 class ChartOfAccount(models.Model):
     TYPES = [('asset','Asset'),('liability','Liability'),('equity','Equity'),('income','Income'),('expense','Expense')]
     code = models.CharField(max_length=30, unique=True)
