@@ -602,3 +602,49 @@ class OpeningBalanceLine(models.Model):
             models.UniqueConstraint(fields=['batch', 'account'], name='unique_opening_balance_account_per_batch'),
         ]
     def __str__(self): return f'{self.batch_id} - {self.account.code}'
+
+
+class MemberOpeningBalanceBatch(models.Model):
+    """Controlled import of member loan and savings subledger opening balances."""
+    STATUSES = [('draft', 'Draft'), ('submitted', 'Submitted'), ('posted', 'Posted'), ('reconciled', 'Reconciled')]
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='member_opening_balance_batches')
+    as_of_date = models.DateField()
+    reference = models.CharField(max_length=80)
+    narration = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=STATUSES, default='draft')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='member_opening_batches_created')
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='member_opening_batches_submitted')
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    posted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='member_opening_batches_posted')
+    posted_at = models.DateTimeField(null=True, blank=True)
+    reconciled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='member_opening_batches_reconciled')
+    reconciled_at = models.DateTimeField(null=True, blank=True)
+    reconciliation = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-as_of_date', '-created_at']
+        constraints = [models.UniqueConstraint(fields=['branch', 'as_of_date'], name='unique_member_opening_branch_date')]
+    def __str__(self): return f'{self.branch.code} member opening {self.as_of_date}'
+
+
+class MemberOpeningBalanceLine(models.Model):
+    TYPES = [('loan', 'Loan'), ('savings', 'Savings')]
+    batch = models.ForeignKey(MemberOpeningBalanceBatch, on_delete=models.PROTECT, related_name='lines')
+    account_type = models.CharField(max_length=10, choices=TYPES)
+    member = models.ForeignKey(Member, on_delete=models.PROTECT, related_name='opening_balance_lines')
+    account_no = models.CharField(max_length=50)
+    loan_product = models.ForeignKey(LoanProduct, on_delete=models.PROTECT, null=True, blank=True, related_name='opening_balance_lines')
+    savings_product = models.ForeignKey(SavingsProduct, on_delete=models.PROTECT, null=True, blank=True, related_name='opening_balance_lines')
+    disbursed_on = models.DateField(null=True, blank=True)
+    opened_on = models.DateField(null=True, blank=True)
+    principal_outstanding = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    interest_outstanding = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    savings_balance = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    schedule = models.JSONField(default=list, blank=True)
+    loan_account = models.OneToOneField(LoanAccount, on_delete=models.PROTECT, null=True, blank=True, related_name='opening_balance_line')
+    savings_account = models.OneToOneField(SavingsAccount, on_delete=models.PROTECT, null=True, blank=True, related_name='opening_balance_line')
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['batch', 'account_no'], name='unique_member_opening_account_number')]
+        ordering = ['account_type', 'account_no']
+    def __str__(self): return f'{self.account_type} {self.account_no}'
