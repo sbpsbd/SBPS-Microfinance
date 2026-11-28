@@ -27,6 +27,7 @@ RESOURCE_ROLES = {
                      'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'},
                      'post': {'admin', 'manager', 'accountant'}, 'reverse': {'admin', 'accountant'}},
     'TellerClose': {'read': {'admin', 'manager', 'accountant', 'cashier', 'auditor'}, 'create': {'admin', 'manager', 'accountant', 'cashier'}},
+    'BankStatementLine': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'match': {'admin', 'accountant'}},
     'FieldCollectionSheet': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}, 'create': {'field_officer'}, 'update': {'field_officer'}, 'submit': {'field_officer'}, 'verify': {'admin', 'manager', 'accountant', 'cashier'}},
 }
 
