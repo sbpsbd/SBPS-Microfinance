@@ -1489,6 +1489,7 @@ class ReportCatalogView(APIView):
                 {'key': 'samity-list', 'name_en': 'Samity List Report', 'name_bn': 'সমিতি তালিকা', 'frequency': 'as_of'},
                 {'key': 'employee-list', 'name_en': 'Employee List Report', 'name_bn': 'কর্মচারী তালিকা', 'frequency': 'as_of'},
                 {'key': 'paid-off-list', 'name_en': 'Paid Off List', 'name_bn': 'সম্পূর্ণ পরিশোধ তালিকা', 'frequency': 'as_of'},
+                {'key': 'portfolio-risk-and-par', 'name_en': 'Portfolio at Risk (PAR) and Delinquency', 'name_bn': 'ঝুঁকিপূর্ণ ঋণ ও বকেয়া বিশ্লেষণ', 'frequency': 'as_of_date'},
                 {'key': 'recovery-performance', 'name_en': 'Recovery and Field Officer Performance', 'name_bn': 'ঋণ আদায় ও মাঠকর্মীর কর্মদক্ষতা', 'frequency': 'date_range'},
                 {'key': 'overdue-borrowers', 'name_en': 'Overdue Borrower List', 'name_bn': 'বকেয়া ঋণগ্রহীতা তালিকা', 'frequency': 'as_of'},
                 {'key': 'pending-disburse-list', 'name_en': 'Pending Disburse List', 'name_bn': 'অর্থ বিতরণ অপেক্ষমাণ তালিকা', 'frequency': 'as_of'},
@@ -2733,3 +2734,134 @@ class RecoveryPerformanceReportView(APIView):
             bucket='1_30' if days <= 30 else '31_60' if days <= 60 else '61_90' if days <= 90 else 'over_90'
             ageing[bucket]+=outstanding
         return Response({'report':'recovery-performance','date_from':date_from,'date_to':date_to,'branch_id':branch_id,'officers':rows,'portfolio_overdue':{'loan_count':len(overdue_loans),'member_count':len(overdue_members),'outstanding_amount':overdue_amount,'ageing':ageing},'basis':'repayments and savings deposits attributed to transaction receiver; visits attributed to recorded follow-up officer; target periods included when overlapping report dates'})
+
+
+
+class PortfolioRiskReportView(APIView):
+    """Portfolio-at-risk report using unpaid scheduled installments and principal exposure."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request):
+        _, default_as_of = report_dates(request)
+        as_of = parse_date(request.query_params.get('as_of') or request.query_params.get('date_to') or default_as_of.isoformat())
+        if not as_of:
+            raise ValidationError({'as_of':'Provide a valid as_of date in YYYY-MM-DD format.'})
+        branch_id = report_branch_id(request)
+        loans = LoanAccount.objects.filter(status='active').select_related(
+            'application__member__branch','application__member__samity','application__product'
+        ).prefetch_related('installments')
+        if branch_id is not None:
+            loans = loans.filter(application__member__branch_id=branch_id)
+        filters = {
+            'samity_id':('application__member__samity_id',),
+            'member_id':('application__member_id',),
+            'product_id':('application__product_id',),
+            'loan_account_id':('pk',),
+            'officer_id':('application__applied_by_id',),
+        }
+        for parameter, (field,) in filters.items():
+            value = request.query_params.get(parameter)
+            if value:
+                loans = loans.filter(**{field:value})
+
+        zero = Decimal('0.00')
+        totals = {
+            'gross_principal_outstanding':zero,'gross_interest_outstanding':zero,
+            'overdue_principal':zero,'overdue_interest':zero,'overdue_total':zero,
+            'loan_count':0,'member_count':0,
+        }
+        par = {threshold:{'loan_count':0,'principal_at_risk':zero,'percentage':None} for threshold in (1,30,60,90)}
+        classifications = {
+            'current':{'loan_count':0,'principal_outstanding':zero},
+            '1_29_days':{'loan_count':0,'principal_outstanding':zero},
+            '30_59_days':{'loan_count':0,'principal_outstanding':zero},
+            '60_89_days':{'loan_count':0,'principal_outstanding':zero},
+            '90_plus_days':{'loan_count':0,'principal_outstanding':zero},
+        }
+        ageing = {
+            '1_29_days':{'principal':zero,'interest':zero,'total':zero},
+            '30_59_days':{'principal':zero,'interest':zero,'total':zero},
+            '60_89_days':{'principal':zero,'interest':zero,'total':zero},
+            '90_plus_days':{'principal':zero,'interest':zero,'total':zero},
+        }
+        samity_breakdown = {}
+        loan_rows = []
+        member_ids = set()
+        for loan in loans:
+            schedule = list(loan.installments.all())
+            principal_outstanding = sum((max(row.principal_due-row.principal_paid,zero) for row in schedule),zero)
+            interest_outstanding = sum((max(row.interest_due-row.interest_paid,zero) for row in schedule),zero)
+            if principal_outstanding <= 0 and interest_outstanding <= 0:
+                continue
+            overdue_rows = [row for row in schedule if row.due_date < as_of and row.outstanding > 0]
+            days_past_due = max(((as_of-row.due_date).days for row in overdue_rows),default=0)
+            member = loan.application.member
+            member_ids.add(member.pk)
+            totals['loan_count'] += 1
+            totals['gross_principal_outstanding'] += principal_outstanding
+            totals['gross_interest_outstanding'] += interest_outstanding
+            if days_past_due == 0:
+                classification='current'
+            elif days_past_due < 30:
+                classification='1_29_days'
+            elif days_past_due < 60:
+                classification='30_59_days'
+            elif days_past_due < 90:
+                classification='60_89_days'
+            else:
+                classification='90_plus_days'
+            classifications[classification]['loan_count'] += 1
+            classifications[classification]['principal_outstanding'] += principal_outstanding
+            overdue_principal = sum((max(row.principal_due-row.principal_paid,zero) for row in overdue_rows),zero)
+            overdue_interest = sum((max(row.interest_due-row.interest_paid,zero) for row in overdue_rows),zero)
+            totals['overdue_principal'] += overdue_principal
+            totals['overdue_interest'] += overdue_interest
+            totals['overdue_total'] += overdue_principal+overdue_interest
+            if days_past_due:
+                bucket = '1_29_days' if days_past_due < 30 else '30_59_days' if days_past_due < 60 else '60_89_days' if days_past_due < 90 else '90_plus_days'
+                ageing[bucket]['principal'] += overdue_principal
+                ageing[bucket]['interest'] += overdue_interest
+                ageing[bucket]['total'] += overdue_principal+overdue_interest
+            for threshold in (1,30,60,90):
+                if days_past_due >= threshold:
+                    par[threshold]['loan_count'] += 1
+                    par[threshold]['principal_at_risk'] += principal_outstanding
+            samity = member.samity
+            group_key = str(samity.pk) if samity else 'unassigned'
+            group = samity_breakdown.setdefault(group_key,{
+                'samity_id':samity.pk if samity else None,
+                'samity_name':samity.name if samity else 'Unassigned',
+                'loan_count':0,'principal_outstanding':zero,'principal_at_risk_30':zero,
+                'principal_at_risk_60':zero,'principal_at_risk_90':zero,
+            })
+            group['loan_count'] += 1
+            group['principal_outstanding'] += principal_outstanding
+            if days_past_due >= 30: group['principal_at_risk_30'] += principal_outstanding
+            if days_past_due >= 60: group['principal_at_risk_60'] += principal_outstanding
+            if days_past_due >= 90: group['principal_at_risk_90'] += principal_outstanding
+            if request.query_params.get('include_loans','').lower() in ('1','true','yes'):
+                loan_rows.append({
+                    'loan_account_id':loan.pk,'account_no':loan.account_no,
+                    'member_id':member.pk,'member_no':member.member_no,'member_name':member.full_name,
+                    'branch_id':member.branch_id,'branch_name':member.branch.name,
+                    'samity_id':samity.pk if samity else None,'samity_name':samity.name if samity else None,
+                    'product_id':loan.application.product_id,'product_name':loan.application.product.name,
+                    'principal_outstanding':principal_outstanding,'interest_outstanding':interest_outstanding,
+                    'overdue_principal':overdue_principal,'overdue_interest':overdue_interest,
+                    'days_past_due':days_past_due,'risk_classification':classification,
+                })
+        totals['member_count'] = len(member_ids)
+        denominator = totals['gross_principal_outstanding']
+        for threshold in par:
+            exposure = par[threshold]['principal_at_risk']
+            par[threshold]['percentage'] = (exposure*Decimal('100')/denominator).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP) if denominator else None
+        return Response({
+            'report':'portfolio-risk-and-par','as_of':as_of,'branch_id':branch_id,
+            'definition':'PAR threshold numerator is the full outstanding principal of each active loan with at least one unpaid installment overdue by the threshold number of days; denominator is gross outstanding principal of active loans.',
+            'portfolio':totals,'par':{f'par{threshold}':values for threshold,values in par.items()},
+            'risk_classification':classifications,'overdue_ageing':ageing,
+            'samity_breakdown':sorted(samity_breakdown.values(),key=lambda row:row['samity_name']),
+            'loans':loan_rows if request.query_params.get('include_loans','').lower() in ('1','true','yes') else None,
+            'loan_detail_included':request.query_params.get('include_loans','').lower() in ('1','true','yes'),
+            'caveat':'Operational portfolio-quality analysis only. It does not calculate regulatory loan-loss provisions or official MRA/PKSF classification without approved policy mappings.'
+        })
