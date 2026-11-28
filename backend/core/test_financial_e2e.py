@@ -313,7 +313,7 @@ class FinancialLifecycleEndToEndTests(TestCase):
             (item.principal_due - item.principal_paid for item in loan.installments.all()),
             Decimal("0.00"),
         )
-        self.assertEqual(principal_remaining, -self.gl_net(self.loan_gl))
+        self.assertEqual(principal_remaining, self.gl_net(self.loan_gl))
         self.assert_all_posted_journals_balance()
 
     def test_overpayment_is_rejected_without_receipt_or_gl_mutation(self):
