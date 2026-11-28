@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.db.models import Sum
 from rest_framework.exceptions import ValidationError
 
 from .accounting import post_operational_journal
