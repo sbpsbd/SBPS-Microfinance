@@ -46,6 +46,8 @@ jobs:
           cp deployment/nginx.conf bundle/deployment/
           cp deployment/install-offline-bundle.ps1 bundle/deployment/
           cp deployment/backup.ps1 deployment/restore.ps1 bundle/deployment/
+          mkdir -p bundle/docs
+          cp deployment/README-WINDOWS.md docs/BRANCH-PROVISIONING-CHECKLIST.md docs/FINANCIAL-RECONCILIATION-ACCEPTANCE.md bundle/docs/
           printf 'SBPS Microfinance offline pilot candidate\nCommit: %s\n' "$GITHUB_SHA" > bundle/RELEASE.txt
           cd bundle
           zip -qr ../SBPS-Microfinance-pilot-candidate-offline.zip .
