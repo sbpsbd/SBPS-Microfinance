@@ -207,7 +207,7 @@ class LoanProduct(models.Model):
     def __str__(self): return f'{self.code} - {self.name}'
 
 class LoanApplication(models.Model):
-    STATUSES = [('submitted','Submitted'),('approved','Approved'),('rejected','Rejected'),('disbursed','Disbursed')]
+    STATUSES = [('submitted','Submitted'),('pending_second_approval','Pending second approval'),('approved','Approved'),('rejected','Rejected'),('disbursed','Disbursed')]
     member = models.ForeignKey(Member, on_delete=models.PROTECT, related_name='loan_applications')
     product = models.ForeignKey(LoanProduct, on_delete=models.PROTECT, related_name='applications')
     requested_amount = models.DecimalField(max_digits=14, decimal_places=2)
@@ -217,6 +217,10 @@ class LoanApplication(models.Model):
     applied_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_applications_created')
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_applications_reviewed')
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    first_approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_applications_first_approved')
+    first_approved_at = models.DateTimeField(null=True, blank=True)
+    second_approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_applications_second_approved')
+    second_approved_at = models.DateTimeField(null=True, blank=True)
     review_note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return f'Application #{self.pk} - {self.member.member_no}'
