@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -91,12 +91,51 @@ class SamityViewSet(viewsets.ModelViewSet):
     permission_classes = [SBPSPermission]
 
 class MemberViewSet(viewsets.ModelViewSet):
-    queryset = Member.objects.select_related('branch', 'samity').order_by('member_no')
+    queryset = Member.objects.select_related('branch', 'samity', 'group', 'category', 'created_by', 'approved_by').order_by('member_no')
     serializer_class = MemberSerializer
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
     permission_classes = [SBPSPermission]
-    search_fields = ['member_no', 'full_name', 'phone']
-    filterset_fields = ['branch', 'samity', 'status', 'gender']
+    search_fields = ['member_no', 'full_name', 'phone', 'national_id']
+    filterset_fields = ['branch', 'samity', 'group', 'category', 'status', 'gender', 'approval_status']
+    def perform_create(self, serializer):
+        member = serializer.save(created_by=self.request.user)
+        record_audit(self.request.user, 'member.created', member, {'member_no': member.member_no, 'branch_id': member.branch_id})
+    def perform_update(self, serializer):
+        member = serializer.save()
+        record_audit(self.request.user, 'member.updated', member, {'member_no': member.member_no})
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def approve(self, request, pk=None):
+        member = Member.objects.select_for_update().get(pk=self.get_object().pk)
+        if member.created_by_id == request.user.id:
+            raise ValidationError('The employee who registered this member cannot approve the same member.')
+        if member.approval_status != 'pending':
+            raise ValidationError('Only pending member registrations can be approved.')
+        member.approval_status = 'approved'
+        member.approved_by = request.user
+        member.approved_at = timezone.now()
+        member.rejection_reason = ''
+        member.save(update_fields=['approval_status', 'approved_by', 'approved_at', 'rejection_reason'])
+        record_audit(request.user, 'member.approved', member, {'member_no': member.member_no})
+        return Response(self.get_serializer(member).data)
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reject(self, request, pk=None):
+        member = Member.objects.select_for_update().get(pk=self.get_object().pk)
+        if member.created_by_id == request.user.id:
+            raise ValidationError('The employee who registered this member cannot reject the same member.')
+        if member.approval_status != 'pending':
+            raise ValidationError('Only pending member registrations can be rejected.')
+        reason = str(request.data.get('reason', '')).strip()
+        if not reason:
+            raise ValidationError({'reason': 'A rejection reason is required.'})
+        member.approval_status = 'rejected'
+        member.approved_by = request.user
+        member.approved_at = timezone.now()
+        member.rejection_reason = reason
+        member.save(update_fields=['approval_status', 'approved_by', 'approved_at', 'rejection_reason'])
+        record_audit(request.user, 'member.rejected', member, {'member_no': member.member_no})
+        return Response(self.get_serializer(member).data)
 
 class LoanProductViewSet(viewsets.ModelViewSet):
     queryset = LoanProduct.objects.order_by('name')
@@ -1750,3 +1789,81 @@ class WorkingAreaLogViewSet(viewsets.ModelViewSet):
         log.save(update_fields=['status', 'reviewed_by', 'reviewed_at'])
         record_audit(request.user, 'working_area_log.approved', log)
         return Response(self.get_serializer(log).data)
+
+
+class MemberGroupViewSet(viewsets.ModelViewSet):
+    queryset = MemberGroup.objects.select_related('branch', 'samity').all()
+    serializer_class = MemberGroupSerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['branch', 'samity', 'is_active']
+    search_fields = ['code', 'name']
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
+    def perform_create(self, serializer):
+        obj = serializer.save(); record_audit(self.request.user, 'member_group.created', obj, {'code': obj.code})
+    def perform_update(self, serializer):
+        obj = serializer.save(); record_audit(self.request.user, 'member_group.updated', obj, {'code': obj.code})
+
+
+class MemberCategoryViewSet(viewsets.ModelViewSet):
+    queryset = MemberCategory.objects.all().order_by('name')
+    serializer_class = MemberCategorySerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['is_active']
+    search_fields = ['code', 'name']
+
+
+class MemberDetailViewSet(viewsets.ModelViewSet):
+    queryset = MemberDetail.objects.select_related('member', 'kyc_verified_by').all()
+    serializer_class = MemberDetailSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'member__branch_id')
+    def perform_create(self, serializer):
+        obj = serializer.save(); record_audit(self.request.user, 'member_detail.created', obj, {'member_id': obj.member_id})
+    def perform_update(self, serializer):
+        obj = serializer.save(); record_audit(self.request.user, 'member_detail.updated', obj, {'member_id': obj.member_id})
+    @action(detail=True, methods=['post'])
+    def verify_kyc(self, request, pk=None):
+        obj = self.get_object()
+        obj.kyc_verified = True
+        obj.kyc_verified_by = request.user
+        obj.kyc_verified_at = timezone.now()
+        obj.save(update_fields=['kyc_verified', 'kyc_verified_by', 'kyc_verified_at'])
+        record_audit(request.user, 'member.kyc_verified', obj, {'member_id': obj.member_id})
+        return Response(self.get_serializer(obj).data)
+
+
+class MemberPassbookStockViewSet(viewsets.ModelViewSet):
+    queryset = MemberPassbookStock.objects.select_related('branch', 'created_by').all()
+    serializer_class = MemberPassbookStockSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'head', 'options']
+    filterset_fields = ['branch', 'received_on']
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
+    def perform_create(self, serializer):
+        obj = serializer.save(created_by=self.request.user); record_audit(self.request.user, 'member_passbook_stock.created', obj, {'reference': obj.stock_reference, 'quantity': obj.received_quantity})
+
+
+class MemberPassbookViewSet(viewsets.ModelViewSet):
+    queryset = MemberPassbook.objects.select_related('member', 'stock', 'issued_by').all()
+    serializer_class = MemberPassbookSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'head', 'options']
+    filterset_fields = ['member', 'stock', 'status', 'issued_on']
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'member__branch_id')
+    @transaction.atomic
+    def perform_create(self, serializer):
+        stock = MemberPassbookStock.objects.select_for_update().get(pk=serializer.validated_data['stock'].pk)
+        if stock.available_quantity <= 0:
+            raise ValidationError({'stock': 'No passbooks remain in this stock batch.'})
+        obj = serializer.save(issued_by=self.request.user)
+        record_audit(self.request.user, 'member_passbook.issued', obj, {'member_id': obj.member_id, 'serial_no': obj.serial_no})
+
+
+class OnlyMembersInfoViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = Member.objects.select_related('branch', 'samity', 'group', 'category').order_by('member_no')
+    serializer_class = MemberSerializer
+    permission_classes = [SBPSPermission]
+    search_fields = ['member_no', 'full_name', 'phone']
+    filterset_fields = ['branch', 'samity', 'status', 'gender', 'approval_status']
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
