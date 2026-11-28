@@ -158,3 +158,11 @@ This import creates **subledger records only** and deliberately does not create 
 - This is an operational recovery workflow, not an official MRA/PKSF rescheduling classification or provision calculation. Confirm regulatory treatment and required approvals with SBPS management/accountant before production use.
 
 - Database migration: `0013_loanreschedulerequest_recoveryfollowup.py` is generated and committed by the migration workflow.
+
+
+## Phase 12.7 — collection targets and recovery performance
+
+- `/api/collection-targets/` manages branch/officer targets for a date period: loan collections, savings deposits, and member visits. A branch manager or administrator can create/update targets; staff can read their authorized branch targets. Duplicate branch/officer/period targets are blocked by a database constraint.
+- Targets can only be assigned to active staff in the same branch. Branch staff cannot create targets for another branch.
+- `GET /api/reports/recovery-performance/?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD&branch_id=<id>&officer_id=<id>` returns target vs actual loan collections, savings deposits, target achievement percentages, field visits, follow-ups, payment promises, and an overdue portfolio summary with 1–30, 31–60, 61–90, and over-90-day ageing.
+- Collections are attributed to the user recorded on the repayment or savings transaction. Visits and payment promises are attributed to the recovery follow-up officer. This is an operational performance report, not an HR appraisal or official MRA/PKSF return.
