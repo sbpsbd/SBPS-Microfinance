@@ -834,7 +834,8 @@ class CollectionValidationTests(TestCase):
 
 from django.utils import timezone
 from .models import LoanProduct, LoanApplication, LoanAccount, Installment, LoanAdvanceReceipt
-from .views import LoanAdvanceReceiptViewSet
+from .views import LoanAdvanceReceiptViewSet, LoanRebateViewSet, LoanWriteOffViewSet
+from .models import LoanRebate, LoanWriteOff
 
 
 class LoanAdvanceWorkflowTests(TestCase):
@@ -934,3 +935,71 @@ class LoanAdvanceWorkflowTests(TestCase):
         receipt.refresh_from_db()
         self.assertEqual(receipt.available_balance, Decimal('40.00'))
         self.assertEqual(receipt.adjustments.count(), 0)
+
+
+class LoanRebateWriteOffTests(LoanAdvanceWorkflowTests):
+    def setUp(self):
+        super().setUp()
+        User = get_user_model()
+        self.reviewer = User.objects.create_user(username='loan-adjustment-reviewer')
+        StaffProfile.objects.create(user=self.reviewer, role='admin', branch=None)
+
+    def test_rebate_requires_independent_approval_and_waives_only_unpaid_interest(self):
+        today = timezone.localdate()
+        create_request = self.factory.post('/api/loan-rebates/', {
+            'loan': self.loan_account.pk, 'reference':'ADV-REB-001',
+            'amount':'30.00', 'reason':'Approved hardship relief',
+            'effective_on':today.isoformat(),
+        }, format='json')
+        force_authenticate(create_request, user=self.user)
+        created = LoanRebateViewSet.as_view({'post':'create'})(create_request)
+        self.assertEqual(created.status_code, 201, created.data)
+        rebate_id = created.data['id']
+
+        self_approval = self.factory.post(f'/api/loan-rebates/{rebate_id}/approve/', {}, format='json')
+        force_authenticate(self_approval, user=self.user)
+        denied = LoanRebateViewSet.as_view({'post':'approve'})(self_approval, pk=rebate_id)
+        self.assertEqual(denied.status_code, 400)
+
+        approval = self.factory.post(f'/api/loan-rebates/{rebate_id}/approve/', {}, format='json')
+        force_authenticate(approval, user=self.reviewer)
+        approved = LoanRebateViewSet.as_view({'post':'approve'})(approval, pk=rebate_id)
+        self.assertEqual(approved.status_code, 200, approved.data)
+        rebate = LoanRebate.objects.get(pk=rebate_id)
+        first = self.loan_account.installments.get(number=1)
+        self.assertEqual(rebate.status, 'approved')
+        self.assertEqual(first.interest_due, Decimal('20.00'))
+        self.assertEqual(rebate.allocations.aggregate(total=Sum('amount'))['total'], Decimal('30.00'))
+        self.assertFalse(JournalEntry.objects.filter(source_reference=f'loan_rebate:{rebate_id}').exists())
+
+    def test_writeoff_requires_independent_approval_and_posts_expense_journal(self):
+        expense = ChartOfAccount.objects.create(
+            code='ADV-WOFF-EXP', name='Loan Write-off Expense', account_type='expense',
+        )
+        settings_row = AccountingSettings.objects.get(pk=1)
+        settings_row.loan_writeoff_expense_account = expense
+        settings_row.save(update_fields=['loan_writeoff_expense_account','updated_at'])
+        today = timezone.localdate()
+        create_request = self.factory.post('/api/loan-writeoffs/', {
+            'loan': self.loan_account.pk, 'reference':'ADV-WO-001',
+            'principal_amount':'100.00', 'reason':'Documented unrecoverable principal',
+            'effective_on':today.isoformat(),
+        }, format='json')
+        force_authenticate(create_request, user=self.user)
+        created = LoanWriteOffViewSet.as_view({'post':'create'})(create_request)
+        self.assertEqual(created.status_code, 201, created.data)
+        writeoff_id = created.data['id']
+
+        approval = self.factory.post(f'/api/loan-writeoffs/{writeoff_id}/approve/', {}, format='json')
+        force_authenticate(approval, user=self.reviewer)
+        approved = LoanWriteOffViewSet.as_view({'post':'approve'})(approval, pk=writeoff_id)
+        self.assertEqual(approved.status_code, 200, approved.data)
+        writeoff = LoanWriteOff.objects.get(pk=writeoff_id)
+        self.assertEqual(writeoff.status, 'approved')
+        self.assertIsNotNone(writeoff.journal_entry_id)
+        first = self.loan_account.installments.get(number=1)
+        self.assertEqual(first.principal_due, Decimal('400.00'))
+        lines = list(writeoff.journal_entry.lines.select_related('account').order_by('id'))
+        self.assertEqual(sum((line.debit for line in lines), Decimal('0.00')), Decimal('100.00'))
+        self.assertEqual(sum((line.credit for line in lines), Decimal('0.00')), Decimal('100.00'))
+        self.assertEqual(lines[0].account_id, expense.pk)
