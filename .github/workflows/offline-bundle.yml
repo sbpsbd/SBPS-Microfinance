@@ -32,6 +32,12 @@ jobs:
           docker pull postgres:16-alpine
           docker pull nginx:1.27-alpine
 
+      - name: Validate HTTPS reverse proxy configuration
+        run: |
+          mkdir -p certs/server
+          openssl req -x509 -nodes -newkey rsa:2048 -keyout certs/server/tls.key -out certs/server/tls.crt -days 1 -subj "/CN=localhost"
+          docker run --rm -v "$PWD/deployment/nginx.conf:/etc/nginx/conf.d/default.conf:ro" -v "$PWD/certs/server:/etc/nginx/certs:ro" nginx:1.27-alpine nginx -t
+
       - name: Export images and assemble bundle
         shell: bash
         run: |
