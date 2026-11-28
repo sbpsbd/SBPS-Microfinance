@@ -178,3 +178,84 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
             loan.status = 'closed'
             loan.save(update_fields=['status'])
         return Response({'receipt_no':repayment.receipt_no,'loan_account':loan.account_no,'amount':repayment.amount,'received_on':repayment.received_on,'allocations':[{'installment':a.installment.number,'principal':a.principal_amount,'interest':a.interest_amount} for a in repayment.allocations.select_related('installment')]},status=status.HTTP_201_CREATED)
+
+
+from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry
+from .serializers import SavingsProductSerializer, SavingsAccountSerializer, SavingsPostingSerializer, ChartOfAccountSerializer, JournalEntrySerializer
+
+class SavingsProductViewSet(viewsets.ModelViewSet):
+    queryset = SavingsProduct.objects.order_by('name')
+    serializer_class = SavingsProductSerializer
+    permission_classes = [IsAuthenticated]
+    search_fields = ['code','name']
+    filterset_fields = ['is_active','is_withdrawable']
+
+class SavingsAccountViewSet(viewsets.ModelViewSet):
+    queryset = SavingsAccount.objects.select_related('member','product').prefetch_related('transactions').order_by('account_no')
+    serializer_class = SavingsAccountSerializer
+    permission_classes = [IsAuthenticated]
+    search_fields = ['account_no','member__member_no','member__full_name']
+    filterset_fields = ['status','member','product']
+
+    def perform_create(self, serializer):
+        member = serializer.validated_data['member']
+        product = serializer.validated_data['product']
+        if member.status != 'active':
+            raise ValidationError('Only active members can open savings accounts.')
+        if not product.is_active:
+            raise ValidationError('This savings product is inactive.')
+        serializer.save()
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def transact(self, request, pk=None):
+        account = SavingsAccount.objects.select_for_update().select_related('product').get(pk=self.get_object().pk)
+        if account.status != 'active':
+            raise ValidationError('This savings account is not active.')
+        data_serializer = SavingsPostingSerializer(data=request.data)
+        data_serializer.is_valid(raise_exception=True)
+        data = data_serializer.validated_data
+        if data['transaction_type'] == 'withdrawal':
+            if not account.product.is_withdrawable:
+                raise ValidationError('Withdrawals are not allowed for this savings product.')
+            if data['amount'] > account.balance:
+                raise ValidationError({'amount':f'Insufficient savings balance. Available: {account.balance}.'})
+            if account.balance - data['amount'] < account.product.minimum_balance:
+                raise ValidationError({'amount':f'Withdrawal would breach the minimum balance of {account.product.minimum_balance}.'})
+        txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)
+        return Response({'transaction_no':txn.transaction_no,'account_no':account.account_no,'transaction_type':txn.transaction_type,'amount':txn.amount,'balance':account.balance,'transaction_date':txn.transaction_date},status=status.HTTP_201_CREATED)
+
+class ChartOfAccountViewSet(viewsets.ModelViewSet):
+    queryset = ChartOfAccount.objects.select_related('parent').order_by('code')
+    serializer_class = ChartOfAccountSerializer
+    permission_classes = [IsAuthenticated]
+    search_fields = ['code','name']
+    filterset_fields = ['account_type','is_active','is_control_account']
+
+class JournalEntryViewSet(viewsets.ModelViewSet):
+    queryset = JournalEntry.objects.prefetch_related('lines__account').select_related('created_by','posted_by').order_by('-entry_date','-created_at')
+    serializer_class = JournalEntrySerializer
+    permission_classes = [IsAuthenticated]
+    filterset_fields = ['status','entry_date']
+    search_fields = ['voucher_no','narration']
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def post(self, request, pk=None):
+        entry = JournalEntry.objects.select_for_update().get(pk=self.get_object().pk)
+        if entry.status != 'draft':
+            raise ValidationError('Only draft journal entries can be posted.')
+        lines = list(entry.lines.select_related('account').all())
+        if len(lines) < 2:
+            raise ValidationError('A journal entry requires at least two lines.')
+        debit_total = sum((line.debit for line in lines), Decimal('0.00'))
+        credit_total = sum((line.credit for line in lines), Decimal('0.00'))
+        if debit_total <= 0 or debit_total != credit_total:
+            raise ValidationError({'totals':f'Journal is not balanced. Debit {debit_total}; credit {credit_total}.'})
+        if any(not line.account.is_active for line in lines):
+            raise ValidationError('Inactive chart-of-account codes cannot be posted.')
+        entry.status = 'posted'
+        entry.posted_by = request.user
+        entry.posted_at = timezone.now()
+        entry.save(update_fields=['status','posted_by','posted_at'])
+        return Response(self.get_serializer(entry).data)
