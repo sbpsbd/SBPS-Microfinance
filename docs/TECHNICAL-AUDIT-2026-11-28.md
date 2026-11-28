@@ -1,7 +1,8 @@
 # SBPS Microfinance — Technical Code Audit
 
 **Audit date:** 2026-11-28  
-**Audited revision:** `b13a993f801e4ac3fb4382d695112fc96c320996`  
+**Audited baseline:** `d49e72ea26339cc7e4f5c597aa56605b7149027d`  
+**Remediation head:** `495d9ba86fedbf279959f888d307aa7f897e259d`  
 **Remediation branch:** `audit/release-blockers-2026-11-28`  
 **Pull request:** https://github.com/sbpsbd/SBPS-Microfinance/pull/1
 
@@ -9,21 +10,21 @@
 
 Reviewed the Django settings, REST permission policy, branch-scope helper, core models, serializers, API viewsets, accounting journal service, audit helper, backend tests, production/development Compose files, backend CI workflow, web package manifest, and offline deployment/production-gate documentation.
 
-This is a targeted static review, not a complete line-by-line audit, penetration test, execution of the test suite, financial certification, or MRA/PKSF compliance opinion. The code was inspected through repository file access; runtime behavior still requires CI and controlled staging tests.
+This is a targeted code review and remediation record, not an independent penetration test, financial certification, or MRA/PKSF compliance opinion. GitHub Actions was used to run backend tests, Django/migration checks, Compose validation, API/web image builds, and the frontend production build. Actual Windows host deployment, branch LAN behavior, TLS trust, WAN-disconnected acceptance, restore testing, and accountant sign-off have not been performed.
 
 ## Findings
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
-| SEC-001 | High | The shared staff permission/branch-scope helpers, report branch helper, working-area creation guard, and specialized loan-provisioning/loan-insurance API helpers checked `StaffProfile.is_active` but ignored `employment_status`. A profile marked inactive/resigned could retain access if the boolean was not also cleared. | Fixed on audit branch; regression tests added |
-| SEC-002 | High | An unrecognized non-safe custom ViewSet action fell back to the resource's `read` permission. This made future write actions easy to expose accidentally. | Fixed on audit branch; regression test added |
-| AUTH-001 | High | The web client has no first-party sign-in/sign-out workflow. It offers an optional `Authorization: Token` field, but `rest_framework.authtoken` is not installed and TokenAuthentication is not configured; the UI instead relies on a Django admin/session cookie. | Open |
-| REL-001 | Critical release blocker | Production Compose starts PostgreSQL and Django API only. It does not include the local web frontend or TLS reverse proxy required by the offline branch design. | Open |
-| REL-002 | High | The web package manifest uses unpinned `latest` versions for Vite and React dependencies. This makes builds non-reproducible and creates dependency drift risk. | Open |
-| QA-001 | Critical release blocker | No completed, independently evidenced financial acceptance suite was established in this review for loan/savings subledgers, GL, cash/bank, reversals, concurrent posting, and MRA/PKSF report reconciliation. | Open |
-| QA-002 | High | The backend CI workflow runs Django checks/tests and builds the API image, but does not build/test the web client or Android client. | Open |
-| OPS-001 | Critical release blocker | The offline branch guide still requires a signed/checksummed offline bundle, repeatable branch provisioning, encrypted backup handling, and a successful restore drill. | Open |
-| OPS-002 | High | The Android client remains a starter and is not yet integrated with the branch LAN API. | Open |
+| SEC-001 | High | Shared staff permission/branch-scope helpers and specialized financial API guards previously ignored employment status. | Fixed; regression tests pass in Backend CI |
+| SEC-002 | High | Unknown non-safe custom ViewSet actions previously fell back to read permission. | Fixed; regression test passes in Backend CI |
+| AUTH-001 | High | Web app lacked first-party login/logout and CSRF-aware session handling. | Implemented; login/logout, CSRF and resigned-staff tests pass; Web CI passes |
+| REL-001 | Critical release blocker | Production topology lacked local web serving and HTTPS reverse proxy. | Deployment files and image-only offline Compose added; CI config/build passes; real Windows/LAN install remains unverified |
+| REL-002 | High | Web dependencies used floating `latest` versions and had no lockfile. | Direct dependency versions pinned; lockfile still outstanding |
+| QA-001 | Critical release blocker | Financial acceptance needed stronger evidence for subledger/GL, statements, cashbook, trial balance, balance sheet, reversals and idempotency. | Expanded end-to-end tests pass; accountant-approved fixtures, concurrent stress and external bank reconciliation remain outstanding |
+| QA-002 | High | CI did not validate frontend container builds. | Backend CI now builds API and web images; Web CI builds frontend; Android build/integration remains untested |
+| OPS-001 | Critical release blocker | Offline provisioning, TLS, image packaging, encrypted backup and restore needed implementation/evidence. | TLS/image export/install assets added with checksums; encrypted backup and restore drill, signed manifest and real offline install remain outstanding |
+| OPS-002 | High | Android client remains a starter and is not integrated with the branch LAN API. | Open |
 
 ## Remediation applied on the audit branch
 
@@ -48,15 +49,14 @@ Unknown non-safe actions now receive a deny policy instead of inheriting read pe
 
 ## Required next remediation sequence
 
-1. Obtain a green backend CI run for PR #1; resolve any test or migration failures.
-2. Implement a supported local sign-in/sign-out and session lifecycle for the web client (including CSRF handling and account deactivation), or deliberately configure a supported token strategy; remove the nonfunctional token field until then.
-3. Pin web dependencies and commit a lockfile; add web build/test checks to CI.
-4. Add the local frontend-serving and HTTPS reverse-proxy stack, certificate provisioning, offline assets, and a branch-specific installation template.
-5. Add cross-branch API tests for list/detail/create/update/action/report/export/file paths, including forged branch IDs and related-object IDs.
-6. Add concurrency/idempotency tests for collection retries, receipt numbers, journal source references, reversals, and simultaneous balance changes.
-7. Reconcile loan and savings subledgers to GL, cashbook, bankbook, trial balance, balance sheet, and income/expenditure reports using accountant-approved fixtures.
-8. Implement encrypted backup retention and complete a restore drill on an isolated server.
-9. Complete WAN-disconnected branch acceptance, security review, user acceptance, and management/accountant sign-off.
+1. Commit a reproducible frontend lockfile and switch CI/container builds to `npm ci`.
+2. Expand cross-branch API tests for list/detail/create/update/action/report/export/file paths, including forged branch IDs and related-object IDs.
+3. Add concurrent-posting stress tests for collections, savings, receipt retries, journal source references, reversals and simultaneous balance changes.
+4. Complete accountant-approved transaction fixtures covering loan disbursement/collection/advance adjustment/rebate/write-off, savings deposit/withdrawal/interest/reversal, cash/bank movements, and all financial reports.
+5. Reconcile external bank statements, teller cash counts, trial balance, balance sheet, income/expenditure and loan/savings subledgers; obtain accountant sign-off.
+6. Implement encrypted backup retention, key custody and a successful restore drill on an isolated server.
+7. Run the offline bundle on the actual Windows branch server; verify LAN binding, trusted CA on client devices, firewall isolation, reboot recovery, no WAN dependencies, backup/restore and operational monitoring.
+8. Complete Android LAN integration, staff UAT/training, branch management sign-off and rollback rehearsal.
 
 ## Release decision
 
