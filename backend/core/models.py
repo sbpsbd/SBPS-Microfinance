@@ -19,7 +19,10 @@ class Branch(models.Model):
 class StaffProfile(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, null=True, blank=True)
-    role = models.CharField(max_length=40, choices=[('admin','Administrator'),('manager','Branch Manager'),('accountant','Accountant'),('field_officer','Field Officer'),('auditor','Auditor')])
+    role = models.CharField(max_length=40, choices=[('admin','Administrator'),('manager','Branch Manager'),('accountant','Accountant'),('field_officer','Field Officer'),('cashier','Cashier'),('auditor','Auditor')])
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
     def __str__(self): return self.user.get_username()
 
 class AuditEvent(models.Model):
