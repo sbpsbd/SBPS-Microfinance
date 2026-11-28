@@ -137,7 +137,7 @@ class TellerCloseAdmin(admin.ModelAdmin):
 
 @admin.register(FieldCollectionSheet)
 class FieldCollectionSheetAdmin(admin.ModelAdmin):
-    list_display = ('business_date', 'branch', 'samity', 'field_officer', 'total_cash_collected', 'cash_handed_over', 'cash_received', 'handover_variance', 'status')
+    list_display = ('business_date', 'branch', 'samity', 'field_officer', 'total_cash_collected', 'collection_variance', 'cash_handed_over', 'cash_received', 'handover_variance', 'status')
     list_filter = ('branch', 'business_date', 'status')
     search_fields = ('samity__code', 'samity__name', 'field_officer__username')
     readonly_fields = ('cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected', 'cash_handed_over', 'cash_received', 'handover_variance', 'status', 'submitted_at', 'verified_by', 'verified_at', 'created_at')
