@@ -110,7 +110,7 @@ StaffProfile.objects.update_or_create(user=user, defaults={'branch': branch, 'ro
 
 ## Phase 6.4 – operational transaction posting
 
-- Added a single organization-wide `AccountingSettings` record configured in Django admin. Map cash, bank, mobile-money clearing, loan receivable, loan interest income and member savings liability accounts before enabling operations.
+- Added a single organization-wide `AccountingSettings` record configured in Django admin. Map cash, bank, mobile-money clearing, other-channel clearing, loan receivable, loan interest income and member savings liability accounts before enabling operations.
 - Loan disbursements automatically create a posted journal: debit loan receivable, credit cash. The current disbursement API has no payout-channel input, so disbursement is treated as cash until that workflow is extended.
 - Loan repayments automatically create a posted journal using actual repayment allocations: debit the received channel account, credit loan receivable for principal and loan interest income for interest.
 - Savings deposits and withdrawals automatically create posted journals using the selected cash/bank/mobile channel and the member savings liability account.
