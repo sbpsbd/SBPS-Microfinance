@@ -284,3 +284,9 @@ class FieldCollectionSheetSerializer(serializers.ModelSerializer):
         if self.instance and self.instance.status != 'draft':
             raise serializers.ValidationError('Only draft collection sheets can be edited.')
         return attrs
+
+
+class FieldCollectionHandoverSerializer(serializers.Serializer):
+    cash_handed_over = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
+    cash_received = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
