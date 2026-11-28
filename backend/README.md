@@ -48,3 +48,18 @@ Create a draft journal, then post it using the `post` action. Posting requires a
 This is development code and has not yet been run or independently tested. Savings deposits/withdrawals and loan disbursements/repayments are **not automatically posted to the general ledger**. There is no cashbook/bankbook, bank reconciliation, teller close, reversal workflow, automated savings-interest accrual, trial balance, or financial statements yet. Do not use this code for live member data or real money.
 
 Basic authenticated-user permissions are in place, but branch-scoped access, fine-grained role permissions, full maker-checker enforcement, immutable audit trails, MFA, idempotency protection, and production security hardening are outstanding. Do not expose this API publicly.
+
+
+## Financial reports (authenticated, posted journals only)
+
+- `GET /api/reports/trial-balance/?date_to=2026-06-30`: cumulative debit/credit balances through the selected date.
+- `GET /api/reports/income-expenditure/?date_from=2025-07-01&date_to=2026-06-30`: income, expenditure and surplus/deficit for the period.
+- `GET /api/reports/balance-sheet/?date_to=2026-06-30`: cumulative assets, liabilities, equity and current-period surplus through the selected date.
+- `GET /api/reports/account-ledger/?account_id=1&date_from=2025-07-01&date_to=2026-06-30`: selected account's posted journal movements and running debit-minus-credit balance.
+- `GET /api/reports/cashbook/?account_id=1&date_from=2025-07-01&date_to=2026-06-30`: same ledger view for a cash or bank account selected from the chart of accounts.
+
+The trial balance and balance sheet use cumulative posted journal entries through `date_to`. The income/expenditure report and ledger/cashbook use the requested date range. Draft journals and operational loan/savings transactions are excluded until they are posted through a controlled accounting integration.
+
+## Reporting limitations
+
+Reports are only as complete as the posted journal entries and chart-of-account setup. There is currently no branch dimension on journal entries, so branch-wise financial statements are not yet supported. Cashbook/bankbook requires the user to select the appropriate cash or bank account code. No automated posting, opening-balance migration, reversal workflow, or statutory MRA/PKSF report mapping is included yet. Validate all reports against independently prepared books before any operational use.
