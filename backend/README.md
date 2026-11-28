@@ -124,7 +124,7 @@ StaffProfile.objects.update_or_create(user=user, defaults={'branch': branch, 'ro
 
 - Posted journal entries can be reversed through `POST /api/journal-entries/{id}/reverse/`. The original is retained; the system creates a new posted voucher with debit/credit lines swapped and links it to the original.
 - A voucher can be reversed only once. Reversal vouchers cannot themselves be reversed through this endpoint. The original creator and poster cannot reverse their own voucher; reversal is restricted to administrator/accountant roles by the API permission matrix.
-- Daily branch cash closing is available at `/api/teller-closes/`. Submit branch, business date, the configured cash account, opening balance, physical counted balance and optional notes. The server calculates expected cash from posted journal movements for that branch/date and records the variance.
+- Daily branch cash closing is available at `/api/teller-closes/`. Submit branch, business date, the configured cash account, opening balance, physical counted balance and optional notes. The server calculates expected cash from posted journal movements for that branch from the day after the previous close through the closing date (or the closing date for the first close), then records the variance.
 - The opening balance must match the previous recorded close for that branch and cash account. Close dates must be entered chronologically. A unique branch/date/cash-account constraint prevents duplicate closes.
 - Teller close records are immutable through the API and Django admin. A discrepancy is recorded as a variance; the system does not automatically create an adjustment journal. Investigate and authorize any correction separately.
 
