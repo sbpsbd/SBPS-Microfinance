@@ -99,3 +99,21 @@ class JournalEntryAdmin(admin.ModelAdmin):
     search_fields = ('voucher_no','narration')
     inlines = [JournalLineInline]
     readonly_fields = ('status','posted_by','posted_at','created_by')
+
+
+from .models import AuditEvent, StaffProfile
+
+@admin.register(StaffProfile)
+class StaffProfileAdmin(admin.ModelAdmin):
+    list_display = ('user', 'role', 'branch', 'is_active')
+    list_filter = ('role', 'branch', 'is_active')
+    search_fields = ('user__username', 'user__email')
+
+@admin.register(AuditEvent)
+class AuditEventAdmin(admin.ModelAdmin):
+    list_display = ('created_at', 'actor', 'action', 'entity_type', 'entity_id')
+    list_filter = ('action', 'entity_type', 'created_at')
+    search_fields = ('actor__username', 'entity_type', 'entity_id')
+    readonly_fields = ('actor', 'action', 'entity_type', 'entity_id', 'details', 'created_at')
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
