@@ -754,7 +754,7 @@ class LoanApprovalCeilingWorkflowTests(TestCase):
 
 
 from .models import LoanAccount, Installment, Repayment, SavingsAccount, SavingsTransaction, LoanProduct, SavingsProduct
-from .views import LoanAccountViewSet, SavingsAccountViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet
+from .views import LoanAccountViewSet, SavingsAccountViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, RecoveryPerformanceReportView
 
 
 class CollectionValidationTests(TestCase):
@@ -1006,7 +1006,7 @@ class LoanRebateWriteOffTests(LoanAdvanceWorkflowTests):
         self.assertEqual(lines[0].account_id, expense.pk)
 
 
-from .models import Repayment, RepaymentAllocation, SavingsProduct, SavingsAccount, SavingsTransaction, TransactionReversal, Installment, RecoveryFollowUp, LoanRescheduleRequest
+from .models import Repayment, RepaymentAllocation, SavingsProduct, SavingsAccount, SavingsTransaction, TransactionReversal, Installment, RecoveryFollowUp, LoanRescheduleRequest, CollectionTarget
 from .views import LoanAccountViewSet, SavingsAccountViewSet
 
 
@@ -1191,3 +1191,56 @@ class LoanRecoveryRescheduleTests(LoanAdvanceWorkflowTests):
         self.assertEqual(response.status_code, 400)
         first.refresh_from_db()
         self.assertEqual(first.due_date,today+timedelta(days=7))
+
+
+class CollectionTargetPerformanceTests(LoanAdvanceWorkflowTests):
+    def setUp(self):
+        super().setUp()
+        self.officer = get_user_model().objects.create_user(username='collection-officer', first_name='Field', last_name='Officer')
+        StaffProfile.objects.create(user=self.officer, role='field_officer', branch=self.branch)
+
+    def test_target_creation_and_recovery_performance_report(self):
+        today=timezone.localdate()
+        target_request=self.factory.post('/api/collection-targets/', {
+            'branch':self.branch.pk,'officer':self.officer.pk,
+            'period_start':today.replace(day=1).isoformat(),
+            'period_end':today.replace(day=monthrange(today.year,today.month)[1]).isoformat(),
+            'loan_collection_target':'1000.00','savings_collection_target':'250.00','member_visit_target':20,
+            'notes':'Monthly field collection target.',
+        },format='json')
+        force_authenticate(target_request,user=self.user)
+        target_response=CollectionTargetViewSet.as_view({'post':'create'})(target_request)
+        self.assertEqual(target_response.status_code,201,target_response.data)
+        Repayment.objects.create(
+            loan=self.loan_account,receipt_no='PERF-R-001',amount=Decimal('400.00'),
+            received_on=today,payment_channel='cash',received_by=self.officer,
+        )
+        RecoveryFollowUp.objects.create(
+            loan=self.loan_account,follow_up_date=today,method='visit',outcome='contacted',
+            officer=self.officer,notes='Visited member.',
+        )
+        report_request=self.factory.get('/api/reports/recovery-performance/',{
+            'date_from':today.replace(day=1).isoformat(),'date_to':today.isoformat(),
+        })
+        force_authenticate(report_request,user=self.user)
+        report=RecoveryPerformanceReportView.as_view()(report_request)
+        self.assertEqual(report.status_code,200,report.data)
+        row=next(x for x in report.data['officers'] if x['officer_id']==self.officer.pk)
+        self.assertEqual(row['loan_collection_target'],Decimal('1000.00'))
+        self.assertEqual(row['loan_collection_actual'],Decimal('400.00'))
+        self.assertEqual(row['loan_target_achievement_percent'],Decimal('40.00'))
+        self.assertEqual(row['member_visits_completed'],1)
+
+    def test_target_cannot_assign_officer_from_another_branch(self):
+        other_branch=Branch.objects.create(organization=self.branch.organization,name='Other Branch',code='OTHER')
+        other=get_user_model().objects.create_user(username='other-branch-officer')
+        StaffProfile.objects.create(user=other,role='field_officer',branch=other_branch)
+        today=timezone.localdate()
+        request=self.factory.post('/api/collection-targets/',{
+            'branch':self.branch.pk,'officer':other.pk,
+            'period_start':today.isoformat(),'period_end':today.isoformat(),
+            'loan_collection_target':'0.00','savings_collection_target':'0.00','member_visit_target':0,
+        },format='json')
+        force_authenticate(request,user=self.user)
+        response=CollectionTargetViewSet.as_view({'post':'create'})(request)
+        self.assertEqual(response.status_code,400)
