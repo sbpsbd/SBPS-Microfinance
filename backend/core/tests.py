@@ -1527,7 +1527,6 @@ class SpecializedFinancialViewAccessTests(TestCase):
         from rest_framework.exceptions import ValidationError
         self.profile.employment_status = 'resigned'
         self.profile.save(update_fields=['employment_status'])
-        request = APIRequestFactory().get('/api/reports/trial-balance/')
-        request.user = self.user
+        request = SimpleNamespace(user=self.user, query_params={})
         with self.assertRaises(ValidationError):
             report_branch_id(request)
