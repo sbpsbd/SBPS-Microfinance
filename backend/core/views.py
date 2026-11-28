@@ -372,7 +372,7 @@ class JournalEntryViewSet(viewsets.ModelViewSet):
 # Financial reports are based only on posted double-entry journal lines.
 from django.db.models import Sum, Q
 from django.utils.dateparse import parse_date
-from .models import ChartOfAccount, JournalEntry, JournalLine, TellerClose
+from .models import ChartOfAccount, JournalEntry, JournalLine, TellerClose, StaffProfile, SavingsAccount
 
 def report_dates(request):
     date_from = parse_date(request.query_params.get('date_from','1900-01-01'))
@@ -859,7 +859,6 @@ class OperationalReportView(APIView):
                 repays = repays.none()
                 txns = txns.filter(transaction_type='deposit')
             elif report_key == 'daily-recoverable-recovery':
-                due = Installment.objects.filter(loan__in=loans, due_date__range=(date_from, date_to)).aggregate(total=Sum('principal_due') + Sum('interest_due'))['total'] if False else None
                 schedule = Installment.objects.filter(loan__in=loans, due_date__range=(date_from, date_to))
                 due_total = sum((x.principal_due + x.interest_due for x in schedule), Decimal('0.00'))
                 collected = sum((x.amount for x in repays), Decimal('0.00'))
