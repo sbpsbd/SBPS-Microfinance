@@ -443,6 +443,36 @@ class FinancialLifecycleEndToEndTests(TestCase):
             1,
         )
 
+    def test_branch_subledger_reconciliation_matches_loan_and_savings_control_accounts(self):
+        loan = self.create_active_loan("branch-reconciliation")
+        repayment = self.collect_amount(loan, "E2E-RECON-RCPT-001", Decimal("100.00"))
+        self.assertEqual(repayment.status_code, 201, repayment.data)
+
+        savings = self.create_savings_account("RECON")
+        deposit = self.savings_transaction(savings, "E2E-RECON-SV-DEP", "deposit", "500.00")
+        self.assertEqual(deposit.status_code, 201, deposit.data)
+        withdrawal = self.savings_transaction(savings, "E2E-RECON-SV-WD", "withdrawal", "125.00")
+        self.assertEqual(withdrawal.status_code, 201, withdrawal.data)
+
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        response = client.get(
+            reverse("subledger-reconciliation"),
+            {"branch_id": self.branch.pk},
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data["branches"]), 1)
+        branch = response.data["branches"][0]
+        self.assertEqual(branch["branch_id"], self.branch.pk)
+        self.assertEqual(branch["loan_principal"]["subledger_outstanding"], Decimal("900.00"))
+        self.assertEqual(branch["loan_principal"]["gl_debit_balance"], Decimal("900.00"))
+        self.assertEqual(branch["loan_principal"]["difference"], Decimal("0.00"))
+        self.assertEqual(branch["member_savings"]["subledger_liability"], Decimal("375.00"))
+        self.assertEqual(branch["member_savings"]["gl_credit_balance"], Decimal("375.00"))
+        self.assertEqual(branch["member_savings"]["difference"], Decimal("0.00"))
+        self.assertTrue(branch["reconciled"])
+        self.assertTrue(response.data["all_reconciled"])
+
     def test_loan_repayment_works_through_registered_http_route(self):
         loan = self.create_active_loan("HTTP-collection")
         client = APIClient()
