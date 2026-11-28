@@ -16,8 +16,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal, RecoveryFollowUp, LoanRescheduleRequest, CollectionTarget, LoanProvisionPolicy, LoanProvisionRun, LoanProvisionLine
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer, RecoveryFollowUpSerializer, LoanRescheduleCreateSerializer, LoanRescheduleRequestSerializer, CollectionTargetSerializer
+from .models import SavingsScheme, SavingsMaturityQuote, Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal, RecoveryFollowUp, LoanRescheduleRequest, CollectionTarget, LoanProvisionPolicy, LoanProvisionRun, LoanProvisionLine
+from .serializers import SavingsSchemeSerializer, SavingsMaturityQuoteSerializer, BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer, RecoveryFollowUpSerializer, LoanRescheduleCreateSerializer, LoanRescheduleRequestSerializer, CollectionTargetSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -749,6 +749,83 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
             'reversal_transaction': reversal_txn.transaction_no,
             'reversal_journal': journal.voucher_no, 'balance': account.balance,
         }, status=status.HTTP_201_CREATED)
+
+class SavingsSchemeViewSet(viewsets.ModelViewSet):
+    queryset=SavingsScheme.objects.select_related('account__member','account__product','created_by').order_by('-start_date')
+    serializer_class=SavingsSchemeSerializer
+    permission_classes=[SBPSPermission]
+    http_method_names=['get','post','head','options']
+    filterset_fields=['status','frequency','account']
+    search_fields=['account__account_no','account__member__member_no','account__member__full_name']
+    def get_queryset(self): return scope_queryset(super().get_queryset(),self.request.user,'account__member__branch_id')
+    def perform_create(self,serializer):
+        obj=serializer.save()
+        record_audit(self.request.user,'savings.scheme_created',obj,{'account_no':obj.account.account_no,'maturity_date':obj.maturity_date.isoformat(),'rate':str(obj.annual_interest_rate)})
+    @action(detail=True,methods=['post'])
+    @transaction.atomic
+    def quote(self,request,pk=None):
+        scheme=SavingsScheme.objects.select_for_update().select_related('account__member').get(pk=self.get_object().pk)
+        if scheme.status!='active': raise ValidationError('Only active schemes can be quoted.')
+        try: quote_date=date.fromisoformat(request.data.get('quote_date') or timezone.localdate().isoformat())
+        except (TypeError,ValueError): raise ValidationError({'quote_date':'Use YYYY-MM-DD.'})
+        if quote_date<scheme.maturity_date: raise ValidationError({'quote_date':f'The scheme matures on {scheme.maturity_date}.'})
+        if quote_date>timezone.localdate(): raise ValidationError({'quote_date':'Quote date cannot be in the future.'})
+        if hasattr(scheme,'maturity_quote'): raise ValidationError('A maturity quote already exists for this scheme.')
+        txns=SavingsTransaction.objects.filter(account=scheme.account,transaction_date__gte=scheme.start_date,transaction_date__lte=quote_date).exclude(transaction_type='interest').order_by('transaction_date','pk')
+        balance=Decimal('0.00'); weighted=Decimal('0.00'); cursor=scheme.start_date
+        for txn in txns:
+            weighted+=balance*Decimal((txn.transaction_date-cursor).days)
+            balance+=txn.amount if txn.transaction_type=='deposit' else -txn.amount
+            if balance<0: raise ValidationError('Transaction history results in a negative principal balance.')
+            cursor=txn.transaction_date
+        weighted+=balance*Decimal((quote_date-cursor).days)
+        principal=balance.quantize(Decimal('0.01'))
+        interest=(weighted*scheme.annual_interest_rate/Decimal('100')/Decimal('365')).quantize(Decimal('0.01'))
+        if principal<=0: raise ValidationError('No positive principal contributions are available.')
+        quote=SavingsMaturityQuote.objects.create(scheme=scheme,quote_date=quote_date,principal_amount=principal,accrued_interest=interest,maturity_amount=principal+interest,created_by=request.user)
+        record_audit(request.user,'savings.maturity_quoted',quote,{'principal':str(principal),'interest':str(interest),'maturity_amount':str(quote.maturity_amount)})
+        return Response(SavingsMaturityQuoteSerializer(quote).data,status=status.HTTP_201_CREATED)
+
+
+class SavingsMaturityQuoteViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset=SavingsMaturityQuote.objects.select_related('scheme__account__member','created_by','approved_by','paid_by').order_by('-quote_date')
+    serializer_class=SavingsMaturityQuoteSerializer
+    permission_classes=[SBPSPermission]
+    filterset_fields=['status','quote_date','scheme']
+    def get_queryset(self): return scope_queryset(super().get_queryset(),self.request.user,'scheme__account__member__branch_id')
+    @action(detail=True,methods=['post'])
+    @transaction.atomic
+    def approve(self,request,pk=None):
+        quote=SavingsMaturityQuote.objects.select_for_update().get(pk=self.get_object().pk)
+        if quote.status!='pending': raise ValidationError('Only pending quotes can be approved.')
+        if quote.created_by_id==request.user.id: raise ValidationError('Quote creator cannot approve their own quote.')
+        quote.status='approved'; quote.approved_by=request.user; quote.approved_at=timezone.now()
+        quote.save(update_fields=['status','approved_by','approved_at'])
+        record_audit(request.user,'savings.maturity_approved',quote,{'amount':str(quote.maturity_amount)})
+        return Response(self.get_serializer(quote).data)
+    @action(detail=True,methods=['post'])
+    @transaction.atomic
+    def pay(self,request,pk=None):
+        quote=SavingsMaturityQuote.objects.select_for_update().select_related('scheme__account__member').get(pk=self.get_object().pk)
+        if quote.status!='approved': raise ValidationError('Only approved quotes can be paid.')
+        if request.user.id in (quote.created_by_id,quote.approved_by_id): raise ValidationError('Quote creator and approver cannot record payout.')
+        channel=request.data.get('channel','bank')
+        channels={'cash':'cash_account','bank':'bank_account','bkash':'mobile_money_account','nagad':'mobile_money_account','other':'other_receipts_account'}
+        if channel not in channels: raise ValidationError({'channel':'Select a valid payout channel.'})
+        account=SavingsAccount.objects.select_for_update().get(pk=quote.scheme.account_id)
+        if account.status!='active' or account.balance!=quote.principal_amount: raise ValidationError('Savings balance changed after quotation or account is inactive. Reconcile and create a fresh quote.')
+        interest_txn=None
+        if quote.accrued_interest>0:
+            interest_txn=SavingsTransaction.objects.create(account=account,transaction_no=f'DPS-INT-{quote.pk:08d}',transaction_type='interest',amount=quote.accrued_interest,transaction_date=quote.quote_date,channel=channel,reference=f'Maturity interest quote {quote.pk}',received_by=request.user)
+            post_operational_journal(source_reference=f'savings_maturity_interest:{quote.pk}',voucher_no=f'DPSI-{quote.pk:08d}',entry_date=quote.quote_date,narration=f'DPS maturity interest {account.account_no}',branch=account.member.branch,actor=request.user,debit_items=[('savings_interest_expense_account',quote.accrued_interest)],credit_items=[('member_savings_liability_account',quote.accrued_interest)])
+        payout=SavingsTransaction.objects.create(account=account,transaction_no=f'DPS-PAY-{quote.pk:08d}',transaction_type='withdrawal',amount=quote.maturity_amount,transaction_date=quote.quote_date,channel=channel,reference=f'DPS maturity payout quote {quote.pk}',received_by=request.user)
+        post_operational_journal(source_reference=f'savings_maturity_payout:{quote.pk}',voucher_no=f'DPSP-{quote.pk:08d}',entry_date=quote.quote_date,narration=f'DPS maturity payout {account.account_no}',branch=account.member.branch,actor=request.user,debit_items=[('member_savings_liability_account',quote.maturity_amount)],credit_items=[(channels[channel],quote.maturity_amount)])
+        quote.status='paid'; quote.paid_by=request.user; quote.paid_at=timezone.now(); quote.interest_transaction=interest_txn; quote.payout_transaction=payout
+        quote.save(update_fields=['status','paid_by','paid_at','interest_transaction','payout_transaction'])
+        quote.scheme.status='matured'; quote.scheme.save(update_fields=['status'])
+        record_audit(request.user,'savings.maturity_paid',quote,{'principal':str(quote.principal_amount),'interest':str(quote.accrued_interest),'payout':str(quote.maturity_amount),'channel':channel})
+        return Response(self.get_serializer(quote).data,status=status.HTTP_201_CREATED)
+
 
 class ChartOfAccountViewSet(viewsets.ModelViewSet):
     queryset = ChartOfAccount.objects.select_related('parent').order_by('code')
