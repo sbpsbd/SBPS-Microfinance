@@ -443,3 +443,28 @@ class FinancialLifecycleEndToEndTests(TestCase):
             1,
         )
 
+    def test_loan_repayment_works_through_registered_http_route(self):
+        loan = self.create_active_loan("HTTP-collection")
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        response = client.post(
+            reverse("loan-account-collect", kwargs={"pk": loan.pk}),
+            {
+                "receipt_no": "E2E-HTTP-RCPT-001", "amount": "100.00",
+                "received_on": timezone.localdate().isoformat(),
+                "payment_channel": "bank", "reference": "Routed API test",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        loan.refresh_from_db()
+        self.assertEqual(loan.status, "active")
+        self.assertEqual(loan.repayments.filter(receipt_no="E2E-HTTP-RCPT-001").count(), 1)
+        self.assertEqual(
+            JournalEntry.objects.filter(
+                source_reference=f"loan_repayment:{loan.repayments.get().pk}",
+                status="posted",
+            ).count(),
+            1,
+        )
+
