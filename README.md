@@ -156,3 +156,5 @@ This import creates **subledger records only** and deliberately does not create 
 - Approval checks that no collections or schedule changes occurred after the request, then updates only unpaid installment due dates and remaining amounts. Original and proposed schedules remain stored on the request for audit.
 - Endpoints: `GET/POST/PUT/PATCH /api/recovery-followups/`; `GET/POST /api/loan-reschedules/`; `POST /api/loan-reschedules/{id}/approve/`; `POST /api/loan-reschedules/{id}/reject/`.
 - This is an operational recovery workflow, not an official MRA/PKSF rescheduling classification or provision calculation. Confirm regulatory treatment and required approvals with SBPS management/accountant before production use.
+
+- Database migration: `0013_loanreschedulerequest_recoveryfollowup.py` is generated and committed by the migration workflow.
