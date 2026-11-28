@@ -118,3 +118,29 @@ StaffProfile.objects.update_or_create(user=user, defaults={'branch': branch, 'ro
 - Configure the mappings in Django admin before collecting/disbursing. Do not post operational transactions until every mapped account is selected, active, and correctly classified.
 
 **Scope and controls:** Savings interest accrual, loan write-offs, fees, reversals/refunds, teller reconciliation, channel settlement, and payout-channel selection for disbursement are not included. Automated journals are system-generated and immediately posted as part of the source transaction; they do not use the manual journal maker-checker action. Run migrations and tests before any live use.
+
+
+## Phase 6.5 – voucher reversals and daily teller close
+
+- Posted journal entries can be reversed through `POST /api/journal-entries/{id}/reverse/`. The original is retained; the system creates a new posted voucher with debit/credit lines swapped and links it to the original.
+- A voucher can be reversed only once. Reversal vouchers cannot themselves be reversed through this endpoint. The original creator and poster cannot reverse their own voucher; reversal is restricted to administrator/accountant roles by the API permission matrix.
+- Daily branch cash closing is available at `/api/teller-closes/`. Submit branch, business date, the configured cash account, opening balance, physical counted balance and optional notes. The server calculates expected cash from posted journal movements for that branch/date and records the variance.
+- The opening balance must match the previous recorded close for that branch and cash account. Close dates must be entered chronologically. A unique branch/date/cash-account constraint prevents duplicate closes.
+- Teller close records are immutable through the API and Django admin. A discrepancy is recorded as a variance; the system does not automatically create an adjustment journal. Investigate and authorize any correction separately.
+
+Example request body for `POST /api/teller-closes/`:
+
+```json
+{
+  "branch": 1,
+  "business_date": "2026-11-28",
+  "cash_account": 1,
+  "opening_balance": "25000.00",
+  "counted_balance": "26350.00",
+  "notes": "End-of-day physical cash count"
+}
+```
+
+The response includes `expected_balance` and `variance` calculated by the server. The selected cash account must match the cash account configured in Accounting Settings. This is a branch-level daily cash close, not a per-employee cash drawer reconciliation.
+
+**Verification required:** generate and apply migrations, run the Django checks and tests, and test duplicate close, wrong opening balance, branch isolation, maker-checker reversal and reversal-of-reversal rejection before live use.
