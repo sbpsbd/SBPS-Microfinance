@@ -28,6 +28,16 @@ RESOURCE_ROLES = {
                      'post': {'admin', 'manager', 'accountant'}, 'reverse': {'admin', 'accountant'}},
     'TellerClose': {'read': {'admin', 'manager', 'accountant', 'cashier', 'auditor'}, 'create': {'admin', 'manager', 'accountant', 'cashier'}},
     'BankStatementLine': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'match': {'admin', 'accountant'}},
+    'Designation': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
+    'Investor': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
+    'LoanPurpose': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
+    'Holiday': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
+    'ProcessConfig': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin'}, 'update': {'admin'}},
+    'ApprovalCeiling': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin'}, 'update': {'admin'}},
+    'ProductMapping': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
+    'AccountMapping': {'read': {'admin', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
+    'ApplicationSetting': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin'}, 'update': {'admin'}},
+    'FamilyGraceRule': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
     'FieldCollectionSheet': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}, 'create': {'field_officer'}, 'update': {'field_officer'}, 'submit': {'field_officer'}, 'verify': {'admin', 'manager', 'accountant', 'cashier'}},
 }
 
