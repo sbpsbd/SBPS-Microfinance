@@ -237,3 +237,25 @@ Official background references used to shape the data model:
 - MRA notifications/circulars: https://mra.gov.bd/pages/notification-circulars
 
 **Still pending in Phase 7.2:** POMIS-4/5/6 official mapping, POMIS-5A notes/write-off, quarterly supplementary reports, MRA MFI-01 onward, branch/office consolidation, provision matrix and regulator-specific Excel templates. No official file should be submitted from these preliminary endpoints.
+
+
+## Phase 7.3 – preliminary PKSF financial report extracts
+
+Read-only endpoints:
+
+- `GET /api/reports/pksf-financial/pomis-4/?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD&branch_id={id}`
+  - Posted general-ledger income and expense by account, with this-month, current-fiscal-year (July–June) and cumulative amounts.
+- `GET /api/reports/pksf-financial/pomis-5/?date_to=YYYY-MM-DD&branch_id={id}`
+  - Cumulative posted-ledger asset, liability, equity and surplus totals, including a balance check.
+- `GET /api/reports/pksf-financial/pomis-5a/?date_to=YYYY-MM-DD&branch_id={id}`
+  - Preliminary operational note: cumulative loan disbursement, principal recovery, principal outstanding and member savings balance by gender.
+- `GET /api/reports/pksf-financial/pomis-6/?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD&branch_id={id}`
+  - Posted movements in the configured cash and bank control accounts.
+
+All endpoints are read-only and use the existing branch reporting scope. They require posted journals for financial statement amounts; POMIS-5A uses loan/savings operational subledgers.
+
+**Important limitations:** These are data extracts, not official PKSF templates. POMIS-4 requires an approved account-code-to-POMIS-line mapping; the current output lists chart-of-account heads without asserting regulatory classifications. POMIS-5 is based only on posted GL journals and will be incomplete if opening balances or operational transactions have not been posted correctly. POMIS-5A does not yet include PKSF fund receipts/refunds, service charge payable/paid, field write-off or related note schedules. POMIS-6 shows cash/bank control account debits and credits, not regulator-defined receipt/payment categories. Consolidation and elimination entries are not implemented.
+
+Reference context: PKSF PRA Guideline Version 3 describes indicators whose sources include POMIS-4 and POMIS-5A; published PO annual reports illustrate POMIS-4 month/year/cumulative columns. These sources are useful context, not confirmation of the currently applicable official form. See https://pksf.org.bd/wp-content/uploads/2018/07/PRA-Guideline-for-Version-3.pdf and https://icda-bd.org/wp-content/uploads/2024/02/Annual-Report-2022-2023.pdf.
+
+Do not submit these preliminary extracts to PKSF or MRA. Confirm the current official template and mapping with PKSF/MRA, reconcile each line to audited books, and run runtime/database tests before regulatory use.
