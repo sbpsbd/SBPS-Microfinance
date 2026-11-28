@@ -31,6 +31,8 @@ RESOURCE_ROLES = {
     'LoanRescheduleRequest': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager', 'accountant'}, 'approve': {'admin', 'accountant'}},
     'SavingsProduct': {'read': {'admin', 'manager', 'accountant', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
+    'SavingsScheme': {'read': {'admin','manager','accountant','field_officer','auditor'}, 'create': {'admin','manager','accountant'}, 'quote': {'admin','manager','accountant'}},
+    'SavingsMaturityQuote': {'read': {'admin','manager','accountant','auditor'}, 'approve': {'admin','accountant'}, 'pay': {'admin','accountant'}},
     'SavingsAccount': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager'},
                        'transact': {'admin', 'manager', 'field_officer', 'cashier'}, 'reverse_transaction': {'admin', 'accountant'}},
@@ -75,7 +77,7 @@ class SBPSPermission(BasePermission):
 
         if request.method in SAFE_METHODS:
             required = 'read'
-        elif action in ('approve', 'reject'):
+        elif action in ('approve', 'reject', 'pay'):
             required = 'approve'
         elif action in ('disburse', 'collect', 'transact', 'post', 'reverse', 'reverse_repayment', 'reverse_transaction', 'submit', 'verify', 'verify_kyc', 'match', 'reconcile', 'apply'):
             required = 'verify' if action == 'verify_kyc' else action
