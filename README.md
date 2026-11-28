@@ -81,3 +81,12 @@ For development planning, see [docs/ROADMAP.md](docs/ROADMAP.md) and [deployment
 
 
 Opening-balance batches currently initialize **general-ledger balances only**. They require a balanced debit/credit batch, a separate poster, and create one posted opening journal. Member-level loan and savings opening balances are intentionally not imported by this workflow: loan schedules, principal/interest splits, savings product rules, and member subledger reconciliation must be defined and validated before those balances can be safely brought forward.
+
+### General-ledger opening balances
+
+- `POST /api/opening-balance-batches/` creates a draft batch with branch, effective date, reference, and debit/credit account lines.
+- `POST /api/opening-balance-batches/{id}/submit/` checks the batch is balanced and submits it for independent posting.
+- `POST /api/opening-balance-batches/{id}/post/` creates the posted opening journal; the creator/submitting user cannot post it.
+- `GET /api/opening-balance-batches/` lists batches within the user's permitted branch scope.
+
+The batch date is unique per branch. Posted batches and their journal entries are immutable through this API. Opening balances are general-ledger only; do not use this as a member-level loan or savings import.
