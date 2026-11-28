@@ -24,7 +24,7 @@ This is an active development project, not a production-ready financial system. 
 - Role-based permissions and branch scoping
 - Audit events, maker-checker workflows, teller closing, field collection sheets, and journal reversals
 - Setup masters: designations, investors, loan purposes, holidays, process/time configuration, approval ceilings, product mappings, account mappings, application settings, and family grace rules
-- Bank statement capture, one-to-one matching against posted GL lines, and reconciliation summary reports
+- Bank statement capture, one-to-one matching against posted GL lines, reconciliation summary reports, and maker-checker general-ledger opening balance batches
 - Preliminary operational, PKSF-style, and MRA-oriented report extracts
 
 Office modules reuse canonical Branch and Samity records, add employee profile metadata to StaffProfile, and provide employee-submitted/reviewer-approved working-area logs. Member registration is pending until a different admin/manager approves it; loan applications and savings-account opening require approved members. Passbook issue is limited to approved members and stock serial ranges. Member details currently store KYC metadata and a photo URL; secure document/image upload and encrypted identity-document storage are not implemented. Setup masters currently provide audited, role-protected CRUD APIs and Django Admin maintenance. Approval ceilings, process/time rules, product/account mappings, and family grace rules are stored as configuration but are not yet enforced by all transaction workflows. Investor records do not yet create investment receipts or liabilities; application settings do not yet control every frontend behavior. The web and Android clients are not yet connected to these APIs. These features require full runtime testing, accounting reconciliation, security review, and regulatory validation. Preliminary report extracts are not official MRA/PKSF submissions or compliance certificates.
@@ -78,3 +78,6 @@ See [android/README.md](android/README.md) for Expo development instructions. Th
 - Test migrations, all automated tests, concurrency behavior, and branch-level access before any real deployment.
 
 For development planning, see [docs/ROADMAP.md](docs/ROADMAP.md) and [deployment/README-WINDOWS.md](deployment/README-WINDOWS.md).
+
+
+Opening-balance batches currently initialize **general-ledger balances only**. They require a balanced debit/credit batch, a separate poster, and create one posted opening journal. Member-level loan and savings opening balances are intentionally not imported by this workflow: loan schedules, principal/interest splits, savings product rules, and member subledger reconciliation must be defined and validated before those balances can be safely brought forward.
