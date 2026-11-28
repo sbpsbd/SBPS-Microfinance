@@ -155,17 +155,69 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def approve(self, request, pk=None):
-        application = LoanApplication.objects.select_for_update().get(pk=self.get_object().pk)
+        application = LoanApplication.objects.select_for_update().select_related('product').get(pk=self.get_object().pk)
         if application.applied_by_id == request.user.id:
             raise ValidationError('The applicant who created this application cannot approve it.')
-        if application.status != 'submitted':
-            raise ValidationError('Only submitted applications can be approved.')
-        application.status = 'approved'
-        record_audit(request.user, 'loan_application.approved', application, {'review_note': application.review_note})
+        if application.status not in ('submitted', 'pending_second_approval'):
+            raise ValidationError('Only submitted or second-approval-pending applications can be approved.')
+
+        profile = getattr(request.user, 'staffprofile', None)
+        approver_role = 'admin' if request.user.is_superuser else (profile.role if profile else None)
+        designation_id = profile.designation_id if profile else None
+        if not approver_role:
+            raise ValidationError('An active staff role is required to approve a loan.')
+
+        # Resolve the most specific active ceiling for this approver, designation and product.
+        ceilings = list(ApprovalCeiling.objects.filter(
+            is_active=True, role=approver_role,
+        ).filter(
+            Q(loan_product=application.product) | Q(loan_product__isnull=True),
+        ).filter(
+            Q(designation_id=designation_id) | Q(designation__isnull=True),
+        ))
+        ceilings.sort(key=lambda row: (
+            row.loan_product_id is not None,
+            row.designation_id is not None,
+        ), reverse=True)
+        ceiling = ceilings[0] if ceilings else None
+        if ceiling and application.requested_amount > ceiling.maximum_amount:
+            raise ValidationError({
+                'requested_amount': f'This approver is limited to {money(ceiling.maximum_amount)} for the selected loan product.'
+            })
+
+        now = timezone.now()
+        note = str(request.data.get('note', '')).strip()[:2000]
+        if application.status == 'submitted':
+            application.first_approved_by = request.user
+            application.first_approved_at = now
+            if ceiling and ceiling.requires_second_approval:
+                application.status = 'pending_second_approval'
+                event = 'loan_application.first_approved'
+            else:
+                application.status = 'approved'
+                event = 'loan_application.approved'
+        else:
+            if application.first_approved_by_id == request.user.id:
+                raise ValidationError('A different authorized staff member must provide the second approval.')
+            application.second_approved_by = request.user
+            application.second_approved_at = now
+            application.status = 'approved'
+            event = 'loan_application.second_approved'
+
         application.reviewed_by = request.user
-        application.reviewed_at = timezone.now()
-        application.review_note = str(request.data.get('note',''))[:2000]
-        application.save(update_fields=['status','reviewed_by','reviewed_at','review_note'])
+        application.reviewed_at = now
+        if note:
+            application.review_note = note
+        application.save(update_fields=[
+            'status', 'first_approved_by', 'first_approved_at',
+            'second_approved_by', 'second_approved_at',
+            'reviewed_by', 'reviewed_at', 'review_note',
+        ])
+        record_audit(request.user, event, application, {
+            'requested_amount': str(application.requested_amount),
+            'ceiling_id': ceiling.pk if ceiling else None,
+            'requires_second_approval': bool(ceiling and ceiling.requires_second_approval),
+        })
         return Response(self.get_serializer(application).data)
 
     @action(detail=True, methods=['post'])
