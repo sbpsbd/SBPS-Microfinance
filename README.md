@@ -1,34 +1,58 @@
 # SBPS Microfinance
 
-**SBPS Microfinance Management System**
-
-A bilingual (Bangla/English) microfinance management platform for South Bangla Polli Sangstha (SBPS).
+**SBPS Microfinance Management System** — a bilingual (Bangla/English) microfinance management platform being developed for South Bangla Polli Sangstha (SBPS).
 
 ## Project status
 
-Development foundation with member/samity and loan workflow APIs. The application has not yet been run or independently tested; it is not production-ready and must not be used for real member or financial records.
+This is an active development project, not a production-ready financial system. Backend modules and preliminary reporting endpoints have been added, but the database migration and CI workflow still need to be generated/run and the results reviewed. Use synthetic test data only; do not enter real member identities, NID details, or live financial transactions.
 
-## Planned architecture
+## Architecture
 
 - Backend: Django + Django REST Framework
 - Database: PostgreSQL
-- Web: React
-- Android: React Native / Expo
-- Local and cloud deployment: Docker Compose
+- Web: React / Vite starter (not yet connected to the API)
+- Android: React Native / Expo starter (not yet connected to the API)
+- Local development: Docker Compose
+- Languages: Bangla and English foundations
 
-## Planned modules
+## Backend modules currently in development
 
-Implemented foundation: member and samity records, loan product setup, loan applications, approval/rejection, disbursement schedule generation, repayment receipts and installment allocations. Planned: savings, double-entry accounting, branch-scoped permissions, audit controls, and MRA/PKSF reporting.
+- Organization, branch, samity, staff, and member records
+- Loan products, applications, approval/rejection, disbursement, installments, and repayments
+- Savings products, accounts, and transactions
+- Chart of accounts, journal entries, operational journal posting, and financial reports
+- Role-based permissions and branch scoping
+- Audit events, maker-checker workflows, teller closing, field collection sheets, and journal reversals
+- Preliminary operational, PKSF-style, and MRA-oriented report extracts
 
-## Security and data
+These features require full runtime testing, accounting reconciliation, security review, and regulatory validation. Preliminary report extracts are not official MRA/PKSF submissions or compliance certificates.
 
-Never commit passwords, API keys, NID data, member records, or live financial information. Configure secrets through environment variables. Production deployment requires HTTPS, tested backups, access controls, and a security review.
+## Local setup (Windows / Docker Desktop)
 
-## Initial setup
+1. Install Git for Windows and Docker Desktop (WSL2 backend).
+2. Clone the repository:
+   ```powershell
+   git clone https://github.com/sbpsbd/SBPS-Microfinance.git
+   cd SBPS-Microfinance
+   ```
+3. Create the local environment file:
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+4. Edit `.env` and replace the development database password and Django secret key with local-only values.
+5. Start PostgreSQL and Django:
+   ```powershell
+   docker compose up --build
+   ```
+6. In a second terminal, create the first administrator:
+   ```powershell
+   docker compose exec api python manage.py createsuperuser
+   ```
+7. Open `http://localhost:8000/admin/`. The API is under `/api/`.
 
-See `docs/ROADMAP.md` and `deployment/README-WINDOWS.md` for the implementation plan and Windows setup notes.
+The backend container applies committed migrations on startup. Do not generate migrations automatically in a production startup command; schema changes must be reviewed and committed before deployment.
 
-## Run the web preview
+## Web preview
 
 ```powershell
 cd web
@@ -36,12 +60,19 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite. This preview is a branded frontend shell; it is not yet connected to the API.
+The web app is currently a branded frontend shell and is not yet connected to backend APIs.
 
 ## Android preview
 
-See `android/README.md` for the Expo development steps.
+See [android/README.md](android/README.md) for Expo development instructions. The Android app is currently a starter shell, not a complete field application.
 
-## Current limitations
+## Security and production requirements
 
-The web and Android clients remain introductory UI shells. Backend loan workflows are implemented as development features, but they are not connected to the clients and do not post to a general ledger. Production authentication, branch-level authorization, maker-checker enforcement, immutable audit, offline synchronization, and regulatory reports remain outstanding. Do not enter real member identities or financial transactions.
+- Never commit passwords, API keys, NID data, member records, or live financial information.
+- Use HTTPS, secure secret management, least-privilege staff accounts, and tested encrypted backups.
+- Complete authentication hardening, MFA, rate limiting, monitoring, audit-log archival, restore drills, and penetration testing.
+- Reconcile every accounting and savings/loan workflow against approved SBPS policies.
+- Validate official MRA and PKSF reporting formats before regulatory use.
+- Test migrations, all automated tests, concurrency behavior, and branch-level access before any real deployment.
+
+For development planning, see [docs/ROADMAP.md](docs/ROADMAP.md) and [deployment/README-WINDOWS.md](deployment/README-WINDOWS.md).
