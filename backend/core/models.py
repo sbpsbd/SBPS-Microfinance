@@ -241,3 +241,28 @@ class JournalLine(models.Model):
     class Meta:
         constraints = [models.CheckConstraint(condition=(models.Q(debit__gte=0) & models.Q(credit__gte=0)), name='journal_line_nonnegative_amounts')]
     def __str__(self): return f'{self.entry.voucher_no} - {self.account.code}'
+
+
+class TellerClose(models.Model):
+    """Daily branch cash count reconciled against posted cash-ledger movements."""
+    STATUSES = [('closed', 'Closed')]
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='teller_closes')
+    business_date = models.DateField()
+    cash_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='teller_closes')
+    opening_balance = models.DecimalField(max_digits=14, decimal_places=2)
+    expected_balance = models.DecimalField(max_digits=14, decimal_places=2)
+    counted_balance = models.DecimalField(max_digits=14, decimal_places=2)
+    variance = models.DecimalField(max_digits=14, decimal_places=2)
+    status = models.CharField(max_length=10, choices=STATUSES, default='closed')
+    notes = models.TextField(blank=True)
+    closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='teller_closes')
+    closed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-business_date', '-closed_at']
+        constraints = [
+            models.UniqueConstraint(fields=['branch', 'business_date', 'cash_account'], name='unique_branch_day_cash_close')
+        ]
+
+    def __str__(self):
+        return f'{self.branch.code} cash close {self.business_date}'
