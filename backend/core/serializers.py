@@ -845,3 +845,82 @@ class MemberOpeningBalanceBatchSerializer(serializers.ModelSerializer):
             instance.lines.all().delete()
             for line in lines: self._create_line(instance, line)
         return instance
+
+
+from .models import RecoveryFollowUp, LoanRescheduleRequest, Installment
+
+
+class RecoveryFollowUpSerializer(serializers.ModelSerializer):
+    loan_account_no = serializers.CharField(source='loan.account_no', read_only=True)
+    member_name = serializers.CharField(source='loan.application.member.full_name', read_only=True)
+    class Meta:
+        model = RecoveryFollowUp
+        fields = ['id','loan','loan_account_no','member_name','follow_up_date','method','outcome','promise_amount','promise_date','next_follow_up_date','notes','officer','created_at','updated_at']
+        read_only_fields = ['officer','created_at','updated_at','loan_account_no','member_name']
+    def validate(self, attrs):
+        loan = attrs.get('loan', getattr(self.instance, 'loan', None))
+        follow_up_date = attrs.get('follow_up_date', getattr(self.instance, 'follow_up_date', None))
+        promise_amount = attrs.get('promise_amount', getattr(self.instance, 'promise_amount', None))
+        promise_date = attrs.get('promise_date', getattr(self.instance, 'promise_date', None))
+        next_date = attrs.get('next_follow_up_date', getattr(self.instance, 'next_follow_up_date', None))
+        if loan:
+            allowed = staff_branch(self.context['request'].user)
+            if allowed is False or (allowed is not None and loan.application.member.branch_id != allowed):
+                raise serializers.ValidationError({'loan':'You cannot record follow-up for another branch.'})
+            if loan.status != 'active':
+                raise serializers.ValidationError({'loan':'Recovery follow-ups are limited to active loans.'})
+        if follow_up_date and follow_up_date > timezone.localdate():
+            raise serializers.ValidationError({'follow_up_date':'A completed follow-up cannot be dated in the future.'})
+        if promise_amount is not None and promise_amount <= 0:
+            raise serializers.ValidationError({'promise_amount':'Promise amount must be positive.'})
+        if promise_amount and not promise_date:
+            raise serializers.ValidationError({'promise_date':'A promise date is required when a promise amount is recorded.'})
+        if promise_date and follow_up_date and promise_date < follow_up_date:
+            raise serializers.ValidationError({'promise_date':'Promise date cannot be before the follow-up date.'})
+        if next_date and follow_up_date and next_date < follow_up_date:
+            raise serializers.ValidationError({'next_follow_up_date':'Next follow-up date cannot be before the current follow-up.'})
+        return attrs
+
+
+class RescheduleInstallmentSerializer(serializers.Serializer):
+    installment_id = serializers.IntegerField(min_value=1)
+    due_date = serializers.DateField()
+    remaining_principal = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
+    remaining_interest = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
+
+
+class LoanRescheduleCreateSerializer(serializers.Serializer):
+    loan = serializers.PrimaryKeyRelatedField(queryset=LoanAccount.objects.all())
+    reference = serializers.CharField(max_length=60)
+    reason = serializers.CharField()
+    effective_on = serializers.DateField()
+    proposed_schedule = RescheduleInstallmentSerializer(many=True, allow_empty=False)
+    def validate(self, attrs):
+        loan = attrs['loan']
+        user = self.context['request'].user
+        allowed = staff_branch(user)
+        if allowed is False or (allowed is not None and loan.application.member.branch_id != allowed):
+            raise serializers.ValidationError({'loan':'You cannot reschedule a loan in another branch.'})
+        if loan.status != 'active':
+            raise serializers.ValidationError({'loan':'Only active loans can be rescheduled.'})
+        if attrs['effective_on'] < timezone.localdate() or attrs['effective_on'] < loan.disbursed_on:
+            raise serializers.ValidationError({'effective_on':'Rescheduling cannot be backdated.'})
+        if not attrs['reason'].strip():
+            raise serializers.ValidationError({'reason':'A reason is required.'})
+        proposed = attrs['proposed_schedule']
+        ids = [row['installment_id'] for row in proposed]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError({'proposed_schedule':'Each installment may appear only once.'})
+        if any(row['due_date'] < attrs['effective_on'] for row in proposed):
+            raise serializers.ValidationError({'proposed_schedule':'New due dates must be on/after the effective date.'})
+        if any(proposed[i]['due_date'] >= proposed[i+1]['due_date'] for i in range(len(proposed)-1)):
+            raise serializers.ValidationError({'proposed_schedule':'New installment due dates must be strictly increasing.'})
+        return attrs
+
+
+class LoanRescheduleRequestSerializer(serializers.ModelSerializer):
+    loan_account_no = serializers.CharField(source='loan.account_no', read_only=True)
+    class Meta:
+        model = LoanRescheduleRequest
+        fields = ['id','loan','loan_account_no','reference','reason','effective_on','previous_schedule','proposed_schedule','status','requested_by','requested_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason']
+        read_only_fields = fields
