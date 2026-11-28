@@ -855,3 +855,60 @@ class MemberOpeningBalanceLine(models.Model):
         constraints = [models.UniqueConstraint(fields=['batch', 'account_no'], name='unique_member_opening_account_number')]
         ordering = ['account_type', 'account_no']
     def __str__(self): return f'{self.account_type} {self.account_no}'
+
+
+class LoanProvisionPolicy(models.Model):
+    """Approved, effective-dated SBPS provision rates; rates are policy inputs, not regulatory defaults."""
+    STATUSES = [('draft','Draft'),('pending','Pending approval'),('approved','Approved'),('rejected','Rejected')]
+    name = models.CharField(max_length=160)
+    reference = models.CharField(max_length=60, unique=True)
+    effective_from = models.DateField()
+    rules = models.JSONField(help_text='Ordered DPD bands: [{min_dpd, max_dpd, rate_percent}]. Use null max_dpd for open-ended band.')
+    basis = models.CharField(max_length=30, choices=[('principal_outstanding','Outstanding principal')], default='principal_outstanding')
+    status = models.CharField(max_length=12, choices=STATUSES, default='draft')
+    notes = models.TextField(blank=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='provision_policies_requested')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='provision_policies_approved')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='provision_policies_rejected')
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    class Meta:
+        ordering = ['-effective_from','-id']
+    def __str__(self): return f'{self.reference} - {self.name}'
+
+
+class LoanProvisionRun(models.Model):
+    STATUSES = [('finalized','Finalized')]
+    policy = models.ForeignKey(LoanProvisionPolicy, on_delete=models.PROTECT, related_name='runs')
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, null=True, blank=True, related_name='provision_runs')
+    as_of = models.DateField()
+    status = models.CharField(max_length=12, choices=STATUSES, default='finalized')
+    loan_count = models.PositiveIntegerField(default=0)
+    principal_outstanding = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    required_provision = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['policy','branch','as_of'], name='unique_provision_run_policy_branch_date')]
+        ordering = ['-as_of','-id']
+    def __str__(self): return f'{self.policy.reference} / {self.as_of}'
+
+
+class LoanProvisionLine(models.Model):
+    run = models.ForeignKey(LoanProvisionRun, on_delete=models.PROTECT, related_name='lines')
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='provision_lines')
+    member_no = models.CharField(max_length=50)
+    member_name = models.CharField(max_length=180)
+    account_no = models.CharField(max_length=50)
+    days_past_due = models.PositiveIntegerField(default=0)
+    risk_band = models.CharField(max_length=40)
+    rate_percent = models.DecimalField(max_digits=7, decimal_places=4)
+    principal_outstanding = models.DecimalField(max_digits=16, decimal_places=2)
+    interest_outstanding = models.DecimalField(max_digits=16, decimal_places=2)
+    provision_amount = models.DecimalField(max_digits=16, decimal_places=2)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['run','loan'], name='unique_provision_run_loan')]
+        ordering = ['-days_past_due','account_no']
+    def __str__(self): return f'{self.account_no} - {self.provision_amount}'
