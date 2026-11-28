@@ -21,7 +21,7 @@ RESOURCE_ROLES = {
                         'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager'},
                         'approve': {'admin', 'manager'}, 'disburse': {'admin', 'manager', 'accountant'}},
     'LoanAccount': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
-                    'collect': {'admin', 'manager', 'field_officer', 'cashier'}},
+                    'collect': {'admin', 'manager', 'field_officer', 'cashier'}, 'reverse_repayment': {'admin', 'accountant'}},
     'LoanAdvanceReceipt': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
                            'create': {'admin', 'manager', 'accountant', 'field_officer', 'cashier'}, 'apply': {'admin', 'manager', 'accountant', 'cashier'}},
     'LoanRebate': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager', 'accountant'}, 'approve': {'admin', 'accountant'}},
@@ -30,7 +30,7 @@ RESOURCE_ROLES = {
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
     'SavingsAccount': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager'},
-                       'transact': {'admin', 'manager', 'field_officer', 'cashier'}},
+                       'transact': {'admin', 'manager', 'field_officer', 'cashier'}, 'reverse_transaction': {'admin', 'accountant'}},
     'AccountingSettings': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
     'ChartOfAccount': {'read': {'admin', 'manager', 'accountant', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
@@ -74,7 +74,7 @@ class SBPSPermission(BasePermission):
             required = 'read'
         elif action in ('approve', 'reject'):
             required = 'approve'
-        elif action in ('disburse', 'collect', 'transact', 'post', 'reverse', 'submit', 'verify', 'verify_kyc', 'match', 'reconcile', 'apply'):
+        elif action in ('disburse', 'collect', 'transact', 'post', 'reverse', 'reverse_repayment', 'reverse_transaction', 'submit', 'verify', 'verify_kyc', 'match', 'reconcile', 'apply'):
             required = 'verify' if action == 'verify_kyc' else action
         elif action in ('create', 'update', 'partial_update', 'destroy'):
             required = 'update' if action in ('update', 'partial_update') else action
