@@ -10,6 +10,28 @@ jobs:
   migration:
     name: Generate and commit Django migration
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: sbps_migration
+          POSTGRES_USER: sbps_migration
+          POSTGRES_PASSWORD: sbps_migration_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sbps_migration -d sbps_migration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings
+      DJANGO_SECRET_KEY: migration-ci-only-not-for-production
+      POSTGRES_DB: sbps_migration
+      POSTGRES_USER: sbps_migration
+      POSTGRES_PASSWORD: sbps_migration_password
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
     defaults:
       run:
         working-directory: backend
