@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -430,6 +430,152 @@ class LoanAdvanceReceiptViewSet(viewsets.ReadOnlyModelViewSet):
             'principal_applied':principal_total, 'interest_applied':interest_total,
             'allocations':[{'installment':item.installment.number,'amount':item.amount,'principal':item.principal_amount,'interest':item.interest_amount} for item in created],
         }, status=status.HTTP_200_OK)
+
+
+class LoanRebateViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = LoanRebate.objects.select_related('loan__application__member','requested_by','approved_by').prefetch_related('allocations').order_by('-requested_at')
+    serializer_class = LoanRebateSerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['loan','status','effective_on']
+    search_fields = ['reference','loan__account_no','loan__application__member__member_no']
+
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='loan__application__member__branch_id')
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        form = LoanRebateCreateSerializer(data=request.data, context={'request':request})
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        loan = LoanAccount.objects.select_for_update().select_related('application__member').get(pk=data['loan'].pk)
+        if LoanRebate.objects.filter(reference=data['reference']).exists():
+            raise ValidationError({'reference':'This adjustment reference is already used.'})
+        pending = LoanRebate.objects.filter(loan=loan, status='pending').exists()
+        if pending: raise ValidationError({'loan':'Resolve the existing pending rebate request before creating another.'})
+        rebate = LoanRebate.objects.create(
+            loan=loan, reference=data['reference'], amount=data['amount'], reason=data['reason'],
+            effective_on=data['effective_on'], requested_by=request.user,
+        )
+        record_audit(request.user, 'loan.rebate_requested', rebate, {'amount':str(rebate.amount),'reason':rebate.reason})
+        return Response(self.get_serializer(rebate).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def approve(self, request, pk=None):
+        rebate = LoanRebate.objects.select_for_update().select_related('loan__application__member').get(pk=self.get_object().pk)
+        if rebate.status != 'pending': raise ValidationError('Only pending rebate requests can be approved.')
+        if rebate.requested_by_id == request.user.id: raise ValidationError('The requester cannot approve their own rebate.')
+        loan = LoanAccount.objects.select_for_update().get(pk=rebate.loan_id)
+        installments = list(Installment.objects.select_for_update().filter(loan=loan).exclude(status='paid').order_by('due_date','number'))
+        available = sum((row.interest_due - row.interest_paid for row in installments), Decimal('0.00'))
+        if rebate.amount > available:
+            raise ValidationError({'amount':f'Rebate exceeds unpaid scheduled interest {money(available)}.'})
+        remaining = rebate.amount
+        for row in installments:
+            if remaining <= 0: break
+            waived = min(remaining, row.interest_due - row.interest_paid)
+            if waived <= 0: continue
+            row.interest_due -= waived
+            row.status = 'paid' if row.outstanding == 0 else ('partial' if row.principal_paid or row.interest_paid else 'pending')
+            row.save(update_fields=['interest_due','status'])
+            LoanRebateAllocation.objects.create(rebate=rebate, installment=row, amount=waived)
+            remaining -= waived
+        if remaining:
+            raise ValidationError('Rebate allocation failed; no changes were saved.')
+        rebate.status='approved'; rebate.approved_by=request.user; rebate.approved_at=timezone.now()
+        rebate.save(update_fields=['status','approved_by','approved_at'])
+        if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
+            loan.status='closed'; loan.save(update_fields=['status'])
+        record_audit(request.user, 'loan.rebate_approved', rebate, {'amount':str(rebate.amount),'allocations':list(rebate.allocations.values('installment_id','amount'))})
+        return Response(self.get_serializer(rebate).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reject(self, request, pk=None):
+        rebate=LoanRebate.objects.select_for_update().get(pk=self.get_object().pk)
+        if rebate.status!='pending': raise ValidationError('Only pending rebate requests can be rejected.')
+        if rebate.requested_by_id==request.user.id: raise ValidationError('The requester cannot reject their own rebate.')
+        reason=str(request.data.get('reason','')).strip()
+        if not reason: raise ValidationError({'reason':'A rejection reason is required.'})
+        rebate.status='rejected'; rebate.rejected_by=request.user; rebate.rejected_at=timezone.now(); rebate.rejection_reason=reason[:2000]
+        rebate.save(update_fields=['status','rejected_by','rejected_at','rejection_reason'])
+        record_audit(request.user,'loan.rebate_rejected',rebate,{'reason':rebate.rejection_reason})
+        return Response(self.get_serializer(rebate).data)
+
+
+class LoanWriteOffViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = LoanWriteOff.objects.select_related('loan__application__member','requested_by','approved_by','journal_entry').prefetch_related('allocations').order_by('-requested_at')
+    serializer_class = LoanWriteOffSerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['loan','status','effective_on']
+    search_fields = ['reference','loan__account_no','loan__application__member__member_no']
+
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='loan__application__member__branch_id')
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        form=LoanWriteOffCreateSerializer(data=request.data,context={'request':request})
+        form.is_valid(raise_exception=True)
+        data=form.validated_data
+        loan=LoanAccount.objects.select_for_update().select_related('application__member').get(pk=data['loan'].pk)
+        if LoanWriteOff.objects.filter(reference=data['reference']).exists(): raise ValidationError({'reference':'This write-off reference is already used.'})
+        if LoanWriteOff.objects.filter(loan=loan,status='pending').exists(): raise ValidationError({'loan':'Resolve the existing pending write-off request first.'})
+        writeoff=LoanWriteOff.objects.create(
+            loan=loan,reference=data['reference'],principal_amount=data['principal_amount'],
+            reason=data['reason'],effective_on=data['effective_on'],requested_by=request.user,
+        )
+        record_audit(request.user,'loan.writeoff_requested',writeoff,{'principal_amount':str(writeoff.principal_amount),'reason':writeoff.reason})
+        return Response(self.get_serializer(writeoff).data,status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def approve(self, request, pk=None):
+        writeoff=LoanWriteOff.objects.select_for_update().select_related('loan__application__member').get(pk=self.get_object().pk)
+        if writeoff.status!='pending': raise ValidationError('Only pending write-off requests can be approved.')
+        if writeoff.requested_by_id==request.user.id: raise ValidationError('The requester cannot approve their own write-off.')
+        loan=LoanAccount.objects.select_for_update().get(pk=writeoff.loan_id)
+        installments=list(Installment.objects.select_for_update().filter(loan=loan).exclude(status='paid').order_by('due_date','number'))
+        available=sum((row.principal_due-row.principal_paid for row in installments),Decimal('0.00'))
+        if writeoff.principal_amount>available:
+            raise ValidationError({'principal_amount':f'Write-off exceeds outstanding principal {money(available)}.'})
+        remaining=writeoff.principal_amount
+        for row in installments:
+            if remaining<=0: break
+            waived=min(remaining,row.principal_due-row.principal_paid)
+            if waived<=0: continue
+            row.principal_due-=waived
+            row.status='paid' if row.outstanding==0 else ('partial' if row.principal_paid or row.interest_paid else 'pending')
+            row.save(update_fields=['principal_due','status'])
+            LoanWriteOffAllocation.objects.create(writeoff=writeoff,installment=row,principal_amount=waived)
+            remaining-=waived
+        if remaining: raise ValidationError('Write-off allocation failed; no changes were saved.')
+        journal=post_operational_journal(
+            source_reference=f'loan_writeoff:{writeoff.pk}',voucher_no=f'LWO-{writeoff.pk:08d}',
+            entry_date=writeoff.effective_on,narration=f'Loan principal write-off {writeoff.reference}',
+            branch=loan.application.member.branch,actor=request.user,
+            debit_items=[('loan_writeoff_expense_account',writeoff.principal_amount)],
+            credit_items=[('loan_receivable_account',writeoff.principal_amount)],
+        )
+        writeoff.status='approved'; writeoff.approved_by=request.user; writeoff.approved_at=timezone.now(); writeoff.journal_entry=journal
+        writeoff.save(update_fields=['status','approved_by','approved_at','journal_entry'])
+        if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
+            loan.status='closed'; loan.save(update_fields=['status'])
+        record_audit(request.user,'loan.writeoff_approved',writeoff,{'principal_amount':str(writeoff.principal_amount),'journal_entry':journal.voucher_no,'allocations':list(writeoff.allocations.values('installment_id','principal_amount'))})
+        return Response(self.get_serializer(writeoff).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reject(self, request, pk=None):
+        writeoff=LoanWriteOff.objects.select_for_update().get(pk=self.get_object().pk)
+        if writeoff.status!='pending': raise ValidationError('Only pending write-off requests can be rejected.')
+        if writeoff.requested_by_id==request.user.id: raise ValidationError('The requester cannot reject their own write-off.')
+        reason=str(request.data.get('reason','')).strip()
+        if not reason: raise ValidationError({'reason':'A rejection reason is required.'})
+        writeoff.status='rejected'; writeoff.rejected_by=request.user; writeoff.rejected_at=timezone.now(); writeoff.rejection_reason=reason[:2000]
+        writeoff.save(update_fields=['status','rejected_by','rejected_at','rejection_reason'])
+        record_audit(request.user,'loan.writeoff_rejected',writeoff,{'reason':writeoff.rejection_reason})
+        return Response(self.get_serializer(writeoff).data)
 
 
 class SavingsProductViewSet(viewsets.ModelViewSet):
