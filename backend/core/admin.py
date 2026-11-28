@@ -60,7 +60,7 @@ class RepaymentAllocationAdmin(admin.ModelAdmin):
     list_display = ('repayment','installment','principal_amount','interest_amount')
 
 
-from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine
+from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine, AccountingSettings
 
 @admin.register(SavingsProduct)
 class SavingsProductAdmin(admin.ModelAdmin):
@@ -115,3 +115,10 @@ class AuditEventAdmin(admin.ModelAdmin):
     readonly_fields = ('actor', 'action', 'entity_type', 'entity_id', 'details', 'created_at')
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
+
+
+@admin.register(AccountingSettings)
+class AccountingSettingsAdmin(admin.ModelAdmin):
+    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account')}),)
+    def has_add_permission(self, request): return not AccountingSettings.objects.exists()
+    def has_delete_permission(self, request, obj=None): return False
