@@ -1,0 +1,221 @@
+from datetime import date
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from .models import (
+    AccountingSettings, Branch, ChartOfAccount, Installment, JournalEntry,
+    JournalLine, LoanApplication, LoanProduct, LoanAccount, Member,
+    Organization, SavingsAccount, SavingsProduct, StaffProfile,
+)
+from .views import LoanApplicationViewSet, LoanAccountViewSet, SavingsAccountViewSet
+
+
+class FinancialLifecycleEndToEndTests(TestCase):
+    """Exercise real API actions and verify their posted GL/subledger effects."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = get_user_model().objects.create_user(username="finance-e2e-admin")
+        self.org = Organization.objects.create(name="SBPS E2E", short_name="E2E")
+        self.branch = Branch.objects.create(
+            organization=self.org, name="E2E Branch", code="E2E-BR"
+        )
+        StaffProfile.objects.create(user=self.user, role="admin", branch=None)
+        self.member = Member.objects.create(
+            branch=self.branch, member_no="E2E-M-001", full_name="E2E Member",
+            status="active", approval_status="approved",
+        )
+        self.cash = ChartOfAccount.objects.create(
+            code="E2E-100", name="Cash", account_type="asset"
+        )
+        self.bank = ChartOfAccount.objects.create(
+            code="E2E-101", name="Bank", account_type="asset"
+        )
+        self.mobile = ChartOfAccount.objects.create(
+            code="E2E-102", name="Mobile Money", account_type="asset"
+        )
+        self.loan_gl = ChartOfAccount.objects.create(
+            code="E2E-120", name="Loan Receivable", account_type="asset"
+        )
+        self.interest_gl = ChartOfAccount.objects.create(
+            code="E2E-400", name="Loan Interest Income", account_type="income"
+        )
+        self.savings_gl = ChartOfAccount.objects.create(
+            code="E2E-210", name="Member Savings Liability", account_type="liability"
+        )
+        AccountingSettings.objects.create(
+            cash_account=self.cash, bank_account=self.bank,
+            mobile_money_account=self.mobile, other_receipts_account=self.mobile,
+            loan_receivable_account=self.loan_gl,
+            loan_interest_income_account=self.interest_gl,
+            member_savings_liability_account=self.savings_gl,
+        )
+        self.loan_product = LoanProduct.objects.create(
+            name="E2E General Loan", code="E2E-LN", annual_interest_rate=0,
+            min_amount=100, max_amount=50000, min_periods=1, max_periods=52,
+        )
+
+    def call_action(self, viewset, action, payload, pk=None):
+        path = f"/api/{viewset.__name__.lower()}/"
+        request = self.factory.post(path, payload, format="json")
+        force_authenticate(request, user=self.user)
+        response = viewset.as_view({"post": action})(request, **({"pk": pk} if pk else {}))
+        return response
+
+    def gl_net(self, account):
+        lines = JournalLine.objects.filter(
+            account=account, entry__status="posted"
+        )
+        debit = sum(lines.values_list("debit", flat=True), Decimal("0.00"))
+        credit = sum(lines.values_list("credit", flat=True), Decimal("0.00"))
+        return debit - credit
+
+    def assert_all_posted_journals_balance(self):
+        for entry in JournalEntry.objects.filter(status="posted"):
+            lines = list(entry.lines.all())
+            self.assertGreaterEqual(len(lines), 2, entry.voucher_no)
+            self.assertEqual(
+                sum((line.debit for line in lines), Decimal("0.00")),
+                sum((line.credit for line in lines), Decimal("0.00")),
+                entry.voucher_no,
+            )
+
+    def test_disbursement_repayment_savings_and_gl_reconcile_end_to_end(self):
+        today = timezone.localdate()
+        application = LoanApplication.objects.create(
+            member=self.member, product=self.loan_product,
+            requested_amount=Decimal("1000.00"), requested_periods=2,
+            purpose="E2E lifecycle", applied_by=self.user, status="approved",
+        )
+
+        # Approved application -> loan account + repayment schedule + balanced disbursement voucher.
+        disburse = self.factory.post(
+            f"/api/loan-applications/{application.pk}/disburse/",
+            {"disbursed_on": today.isoformat()}, format="json",
+        )
+        force_authenticate(disburse, user=self.user)
+        disbursed = LoanApplicationViewSet.as_view({"post": "disburse"})(
+            disburse, pk=application.pk
+        )
+        self.assertEqual(disbursed.status_code, 201, disbursed.data)
+        loan = LoanAccount.objects.get(application=application)
+        self.assertEqual(loan.status, "active")
+        self.assertEqual(loan.installments.count(), 2)
+        self.assertEqual(
+            JournalEntry.objects.filter(source_reference=f"loan_disbursement:{loan.pk}").count(), 1
+        )
+
+        # Collect the complete schedule via the bank channel (no field cash-sheet dependency).
+        total_due = sum(
+            (row.outstanding for row in loan.installments.all()), Decimal("0.00")
+        )
+        collect = self.factory.post(
+            f"/api/loan-accounts/{loan.pk}/collect/",
+            {
+                "receipt_no": "E2E-RCPT-001", "amount": str(total_due),
+                "received_on": today.isoformat(), "payment_channel": "bank",
+                "reference": "E2E bank receipt",
+            }, format="json",
+        )
+        force_authenticate(collect, user=self.user)
+        collected = LoanAccountViewSet.as_view({"post": "collect"})(collect, pk=loan.pk)
+        self.assertEqual(collected.status_code, 201, collected.data)
+        loan.refresh_from_db()
+        self.assertEqual(loan.status, "closed")
+        self.assertEqual(
+            sum((row.outstanding for row in loan.installments.all()), Decimal("0.00")),
+            Decimal("0.00"),
+        )
+        self.assertEqual(
+            JournalEntry.objects.filter(source_reference=f"loan_repayment:{loan.repayments.get().pk}").count(),
+            1,
+        )
+
+        # Savings deposit and partial withdrawal both create their own operational vouchers.
+        savings_product = SavingsProduct.objects.create(
+            name="E2E Savings", code="E2E-SV", annual_interest_rate=0,
+            minimum_balance=Decimal("50.00"), is_withdrawable=True,
+        )
+        savings = SavingsAccount.objects.create(
+            member=self.member, product=savings_product,
+            account_no="E2E-SV-0001", opened_on=today,
+        )
+        deposit = self.factory.post(
+            f"/api/savings-accounts/{savings.pk}/transact/",
+            {
+                "transaction_no": "E2E-SV-DEP-001", "transaction_type": "deposit",
+                "amount": "500.00", "transaction_date": today.isoformat(), "channel": "bank",
+            }, format="json",
+        )
+        force_authenticate(deposit, user=self.user)
+        deposited = SavingsAccountViewSet.as_view({"post": "transact"})(deposit, pk=savings.pk)
+        self.assertEqual(deposited.status_code, 201, deposited.data)
+        self.assertEqual(Decimal(str(deposited.data["balance"])), Decimal("500.00"))
+
+        withdrawal = self.factory.post(
+            f"/api/savings-accounts/{savings.pk}/transact/",
+            {
+                "transaction_no": "E2E-SV-WD-001", "transaction_type": "withdrawal",
+                "amount": "125.00", "transaction_date": today.isoformat(), "channel": "bank",
+            }, format="json",
+        )
+        force_authenticate(withdrawal, user=self.user)
+        withdrawn = SavingsAccountViewSet.as_view({"post": "transact"})(withdrawal, pk=savings.pk)
+        self.assertEqual(withdrawn.status_code, 201, withdrawn.data)
+        savings.refresh_from_db()
+        self.assertEqual(Decimal(str(savings.balance)), Decimal("375.00"))
+
+        # Reconcile loan principal and savings liability subledgers against their GL control accounts.
+        loan_subledger = sum(
+            (row.principal_due - row.principal_paid for row in Installment.objects.filter(loan=loan)),
+            Decimal("0.00"),
+        )
+        savings_subledger = savings.balance
+        self.assertEqual(loan_subledger, -self.gl_net(self.loan_gl))
+        self.assertEqual(savings_subledger, -self.gl_net(self.savings_gl))
+        self.assert_all_posted_journals_balance()
+
+        expected_sources = [
+            f"loan_disbursement:{loan.pk}",
+            f"loan_repayment:{loan.repayments.get().pk}",
+        ]
+        self.assertTrue(all(
+            JournalEntry.objects.filter(source_reference=source, status="posted").exists()
+            for source in expected_sources
+        ))
+        self.assertEqual(
+            JournalEntry.objects.filter(source_reference__startswith="savings_transaction:").count(), 2
+        )
+
+    def test_withdrawal_cannot_breach_minimum_balance_and_posts_nothing(self):
+        today = timezone.localdate()
+        product = SavingsProduct.objects.create(
+            name="Protected Savings", code="E2E-SV-MIN", annual_interest_rate=0,
+            minimum_balance=Decimal("100.00"), is_withdrawable=True,
+        )
+        account = SavingsAccount.objects.create(
+            member=self.member, product=product, account_no="E2E-SV-0002", opened_on=today,
+        )
+        from .models import SavingsTransaction
+        SavingsTransaction.objects.create(
+            account=account, transaction_no="E2E-SEED-001", transaction_type="deposit",
+            amount=Decimal("150.00"), transaction_date=today, channel="bank", received_by=self.user,
+        )
+        request = self.factory.post(
+            f"/api/savings-accounts/{account.pk}/transact/",
+            {
+                "transaction_no": "E2E-SV-WD-FAIL", "transaction_type": "withdrawal",
+                "amount": "60.00", "transaction_date": today.isoformat(), "channel": "bank",
+            }, format="json",
+        )
+        force_authenticate(request, user=self.user)
+        response = SavingsAccountViewSet.as_view({"post": "transact"})(request, pk=account.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(account.balance, Decimal("150.00"))
+        self.assertFalse(JournalEntry.objects.filter(
+            source_reference__startswith="savings_transaction:"
+        ).exists())
