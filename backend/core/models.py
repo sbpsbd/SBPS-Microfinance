@@ -423,6 +423,30 @@ class SavingsTransaction(models.Model):
 
 
 
+class CollectionTarget(models.Model):
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='collection_targets')
+    officer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='collection_targets')
+    period_start = models.DateField()
+    period_end = models.DateField()
+    loan_collection_target = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    savings_collection_target = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    member_visit_target = models.PositiveIntegerField(default=0)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='collection_targets_created')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    class Meta:
+        ordering = ['-period_start','branch_id','officer_id']
+        constraints = [
+            models.UniqueConstraint(fields=['branch','officer','period_start','period_end'], name='unique_branch_officer_collection_target_period'),
+            models.CheckConstraint(condition=models.Q(period_end__gte=models.F('period_start')), name='collection_target_valid_period'),
+            models.CheckConstraint(condition=models.Q(loan_collection_target__gte=0), name='collection_target_loan_nonnegative'),
+            models.CheckConstraint(condition=models.Q(savings_collection_target__gte=0), name='collection_target_savings_nonnegative'),
+        ]
+    def __str__(self):
+        return f'{self.officer} {self.period_start} - {self.period_end}'
+
+
 class RecoveryFollowUp(models.Model):
     METHODS = [('visit','Field visit'),('phone','Phone call'),('message','SMS/message'),('meeting','Meeting'),('other','Other')]
     OUTCOMES = [('no_contact','No contact'),('contacted','Contacted'),('promise_to_pay','Promise to pay'),('part_payment','Part payment'),('dispute','Dispute raised'),('legal_review','Escalated for review'),('other','Other')]
