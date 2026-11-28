@@ -373,3 +373,24 @@ class TransactionReversalAdmin(admin.ModelAdmin):
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
+
+
+from .models import RecoveryFollowUp, LoanRescheduleRequest
+
+@admin.register(RecoveryFollowUp)
+class RecoveryFollowUpAdmin(admin.ModelAdmin):
+    list_display = ('loan','follow_up_date','method','outcome','officer','next_follow_up_date')
+    list_filter = ('method','outcome','follow_up_date')
+    search_fields = ('loan__account_no','loan__application__member__member_no','loan__application__member__full_name')
+    readonly_fields = tuple(field.name for field in RecoveryFollowUp._meta.fields)
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
+
+@admin.register(LoanRescheduleRequest)
+class LoanRescheduleRequestAdmin(admin.ModelAdmin):
+    list_display = ('reference','loan','effective_on','status','requested_by','approved_by')
+    readonly_fields = tuple(field.name for field in LoanRescheduleRequest._meta.fields)
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
