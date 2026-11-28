@@ -261,3 +261,87 @@ class FinancialLifecycleEndToEndTests(TestCase):
         self.assertFalse(JournalEntry.objects.filter(
             source_reference__startswith="loan_repayment:"
         ).exists())
+
+
+    def create_active_loan(self, application_suffix):
+        today = timezone.localdate()
+        application = LoanApplication.objects.create(
+            member=self.member, product=self.loan_product,
+            requested_amount=Decimal("1000.00"), requested_periods=2,
+            purpose=f"Boundary test {application_suffix}", applied_by=self.user, status="approved",
+        )
+        request = self.factory.post(
+            f"/api/loan-applications/{application.pk}/disburse/",
+            {"disbursed_on": today.isoformat()}, format="json",
+        )
+        force_authenticate(request, user=self.user)
+        response = LoanApplicationViewSet.as_view({"post": "disburse"})(
+            request, pk=application.pk
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        return LoanAccount.objects.get(application=application)
+
+    def collect_amount(self, loan, receipt_no, amount):
+        request = self.factory.post(
+            f"/api/loan-accounts/{loan.pk}/collect/",
+            {
+                "receipt_no": receipt_no, "amount": str(amount),
+                "received_on": timezone.localdate().isoformat(),
+                "payment_channel": "bank", "reference": "E2E boundary test",
+            }, format="json",
+        )
+        force_authenticate(request, user=self.user)
+        return LoanAccountViewSet.as_view({"post": "collect"})(request, pk=loan.pk)
+
+    def test_partial_repayment_keeps_loan_open_and_reconciles_remaining_principal(self):
+        loan = self.create_active_loan("partial")
+        installment = loan.installments.first()
+        due_before = installment.outstanding
+        response = self.collect_amount(loan, "E2E-PARTIAL-001", Decimal("100.00"))
+        self.assertEqual(response.status_code, 201, response.data)
+        loan.refresh_from_db()
+        installment.refresh_from_db()
+        self.assertEqual(loan.status, "active")
+        self.assertEqual(installment.status, "partial")
+        self.assertEqual(installment.outstanding, due_before - Decimal("100.00"))
+        self.assertEqual(
+            JournalEntry.objects.filter(
+                source_reference=f"loan_repayment:{loan.repayments.get().pk}", status="posted"
+            ).count(), 1,
+        )
+        principal_remaining = sum(
+            (item.principal_due - item.principal_paid for item in loan.installments.all()),
+            Decimal("0.00"),
+        )
+        self.assertEqual(principal_remaining, -self.gl_net(self.loan_gl))
+        self.assert_all_posted_journals_balance()
+
+    def test_overpayment_is_rejected_without_receipt_or_gl_mutation(self):
+        loan = self.create_active_loan("overpayment")
+        due = sum((item.outstanding for item in loan.installments.all()), Decimal("0.00"))
+        before_entries = JournalEntry.objects.count()
+        response = self.collect_amount(loan, "E2E-OVERPAY-001", due + Decimal("0.01"))
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(loan.repayments.filter(receipt_no="E2E-OVERPAY-001").exists())
+        self.assertEqual(JournalEntry.objects.count(), before_entries)
+        self.assertEqual(
+            sum((item.outstanding for item in loan.installments.all()), Decimal("0.00")),
+            due,
+        )
+
+    def test_duplicate_receipt_number_is_rejected_without_second_posting(self):
+        loan = self.create_active_loan("duplicate")
+        self.assertEqual(
+            self.collect_amount(loan, "E2E-DUPLICATE-001", Decimal("100.00")).status_code,
+            201,
+        )
+        count_before = JournalEntry.objects.filter(
+            source_reference__startswith="loan_repayment:"
+        ).count()
+        duplicate = self.collect_amount(loan, "E2E-DUPLICATE-001", Decimal("100.00"))
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertEqual(loan.repayments.filter(receipt_no="E2E-DUPLICATE-001").count(), 1)
+        self.assertEqual(
+            JournalEntry.objects.filter(source_reference__startswith="loan_repayment:").count(),
+            count_before,
+        )
