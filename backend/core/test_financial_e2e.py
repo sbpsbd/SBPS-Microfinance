@@ -681,6 +681,12 @@ class FinancialLifecycleEndToEndTests(TestCase):
             reversal_of_id=JournalEntry.objects.get(source_reference=f"loan_repayment:{repayment.pk}").pk,
             status="posted",
         ).exists())
+        recon = client.get(reverse("subledger-reconciliation"))
+        self.assertEqual(recon.status_code, 200, recon.data)
+        branch_row = recon.data["branches"][0]
+        self.assertEqual(branch_row["loan_principal"]["subledger_outstanding"], after_reverse)
+        self.assertEqual(branch_row["loan_principal"]["gl_debit_balance"], after_reverse)
+        self.assertEqual(branch_row["loan_principal"]["difference"], Decimal("0.00"))
         self.assert_all_posted_journals_balance()
 
     def test_savings_deposit_reversal_requires_independent_user_and_restores_balance(self):
@@ -704,4 +710,10 @@ class FinancialLifecycleEndToEndTests(TestCase):
         account.refresh_from_db()
         self.assertEqual(account.balance, Decimal("0.00"))
         self.assertTrue(hasattr(original, "transaction_reversal"))
+        recon = client.get(reverse("subledger-reconciliation"))
+        self.assertEqual(recon.status_code, 200, recon.data)
+        branch_row = recon.data["branches"][0]
+        self.assertEqual(branch_row["member_savings"]["subledger_liability"], Decimal("0.00"))
+        self.assertEqual(branch_row["member_savings"]["gl_credit_balance"], Decimal("0.00"))
+        self.assertEqual(branch_row["member_savings"]["difference"], Decimal("0.00"))
         self.assert_all_posted_journals_balance()
