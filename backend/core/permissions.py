@@ -36,6 +36,7 @@ RESOURCE_ROLES = {
     'TellerClose': {'read': {'admin', 'manager', 'accountant', 'cashier', 'auditor'}, 'create': {'admin', 'manager', 'accountant', 'cashier'}},
     'BankStatementLine': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'match': {'admin', 'accountant'}},
     'OpeningBalanceBatch': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}, 'submit': {'admin', 'accountant'}, 'post': {'admin', 'accountant'}},
+    'MemberOpeningBalanceBatch': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}, 'submit': {'admin', 'accountant'}, 'post': {'admin', 'accountant'}, 'reconcile': {'admin', 'accountant'}},
     'Designation': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
     'Investor': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
     'LoanPurpose': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
