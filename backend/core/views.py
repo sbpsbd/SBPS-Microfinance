@@ -2156,17 +2156,19 @@ class SubledgerReconciliationReportView(APIView):
             entry__status='posted',
             account_id__in=[loan_account.pk, savings_account.pk],
         ).values('entry__branch_id', 'account_id').annotate(
-            debit=Sum('debit'), credit=Sum('credit')
+            debit=Sum('debit'), credit=Sum('credit'), line_count=Count('id')
         )
         gl_by_branch = {}
         unassigned_gl = {
             loan_account.pk: Decimal('0.00'),
             savings_account.pk: Decimal('0.00'),
         }
+        unassigned_line_counts = {loan_account.pk: 0, savings_account.pk: 0}
         for row in gl_rows:
             debit = row['debit'] or Decimal('0.00')
             credit = row['credit'] or Decimal('0.00')
             if row['entry__branch_id'] is None:
+                unassigned_line_counts[row['account_id']] = row['line_count'] or 0
                 unassigned_gl[row['account_id']] = (
                     debit - credit if row['account_id'] == loan_account.pk else credit - debit
                 )
@@ -2215,10 +2217,12 @@ class SubledgerReconciliationReportView(APIView):
             'unassigned_branch_gl': {
                 'loan_receivable_debit_balance': unassigned_gl[loan_account.pk],
                 'member_savings_credit_balance': unassigned_gl[savings_account.pk],
+                'loan_receivable_line_count': unassigned_line_counts[loan_account.pk],
+                'member_savings_line_count': unassigned_line_counts[savings_account.pk],
                 'warning': 'Posted control-account entries without a branch are excluded from branch comparisons.',
             },
-            'all_reconciled': all(row['reconciled'] for row in results)
-                and all(value == 0 for value in unassigned_gl.values()),
+            'all_reconciled': bool(results) and all(row['reconciled'] for row in results)
+                and all(count == 0 for count in unassigned_line_counts.values()),
             'limitations': [
                 'This is a current snapshot, not a historical as-of reconstruction.',
                 'Loan principal excludes interest and separately tracked advance receipts.',
