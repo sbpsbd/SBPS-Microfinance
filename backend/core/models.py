@@ -423,6 +423,64 @@ class SavingsTransaction(models.Model):
 
 
 
+class SavingsScheme(models.Model):
+    FREQUENCIES = [('weekly','Weekly'),('monthly','Monthly')]
+    STATUSES = [('active','Active'),('matured','Matured'),('closed','Closed')]
+    account = models.OneToOneField(SavingsAccount,on_delete=models.PROTECT,related_name='scheme')
+    installment_amount = models.DecimalField(max_digits=14,decimal_places=2)
+    frequency = models.CharField(max_length=10,choices=FREQUENCIES)
+    installment_count = models.PositiveSmallIntegerField()
+    start_date = models.DateField()
+    annual_interest_rate = models.DecimalField(max_digits=7,decimal_places=4)
+    status = models.CharField(max_length=10,choices=STATUSES,default='active')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='savings_schemes_created')
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(installment_amount__gt=0),name='savings_scheme_installment_positive'),
+            models.CheckConstraint(condition=models.Q(installment_count__gt=0),name='savings_scheme_term_positive'),
+            models.CheckConstraint(condition=models.Q(annual_interest_rate__gte=0),name='savings_scheme_rate_nonnegative'),
+        ]
+        ordering = ['-start_date','account_id']
+    @property
+    def maturity_date(self):
+        if self.frequency == 'monthly':
+            month_index=self.start_date.month-1+self.installment_count
+            year=self.start_date.year+month_index//12
+            month=month_index%12+1
+            from calendar import monthrange
+            return self.start_date.replace(year=year,month=month,day=min(self.start_date.day,monthrange(year,month)[1]))
+        from datetime import timedelta
+        return self.start_date+timedelta(weeks=self.installment_count)
+    def __str__(self): return f'{self.account.account_no} - {self.frequency} DPS'
+
+
+class SavingsMaturityQuote(models.Model):
+    STATUSES = [('pending','Pending approval'),('approved','Approved'),('paid','Paid')]
+    scheme = models.OneToOneField(SavingsScheme,on_delete=models.PROTECT,related_name='maturity_quote')
+    quote_date = models.DateField()
+    principal_amount = models.DecimalField(max_digits=14,decimal_places=2)
+    accrued_interest = models.DecimalField(max_digits=14,decimal_places=2)
+    maturity_amount = models.DecimalField(max_digits=14,decimal_places=2)
+    status = models.CharField(max_length=10,choices=STATUSES,default='pending')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='savings_maturity_quotes_created')
+    created_at = models.DateTimeField(auto_now_add=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,null=True,blank=True,related_name='savings_maturity_quotes_approved')
+    approved_at = models.DateTimeField(null=True,blank=True)
+    paid_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,null=True,blank=True,related_name='savings_maturity_quotes_paid')
+    paid_at = models.DateTimeField(null=True,blank=True)
+    payout_transaction = models.ForeignKey('SavingsTransaction',on_delete=models.PROTECT,null=True,blank=True,related_name='maturity_payouts')
+    interest_transaction = models.ForeignKey('SavingsTransaction',on_delete=models.PROTECT,null=True,blank=True,related_name='maturity_interest_credits')
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(principal_amount__gt=0),name='savings_maturity_principal_positive'),
+            models.CheckConstraint(condition=models.Q(accrued_interest__gte=0),name='savings_maturity_interest_nonnegative'),
+            models.CheckConstraint(condition=models.Q(maturity_amount__gt=0),name='savings_maturity_amount_positive'),
+        ]
+        ordering = ['-quote_date','-created_at']
+    def __str__(self): return f'{self.scheme.account.account_no} - {self.quote_date} - {self.status}'
+
+
 class CollectionTarget(models.Model):
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='collection_targets')
     officer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='collection_targets')
@@ -537,6 +595,7 @@ class AccountingSettings(models.Model):
     member_savings_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_savings_settings')
     loan_advance_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_advance_settings', null=True, blank=True)
     loan_writeoff_expense_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_writeoff_settings', null=True, blank=True)
+    savings_interest_expense_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_savings_interest_expense_settings', null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def save(self, *args, **kwargs):
