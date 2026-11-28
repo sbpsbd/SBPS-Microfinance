@@ -63,7 +63,7 @@ class LoanApplicationSerializer(serializers.ModelSerializer):
     class Meta:
         model = LoanApplication
         fields = ['id','member','product','requested_amount','requested_periods','purpose','status','applied_by','reviewed_by','reviewed_at','first_approved_by','first_approved_at','second_approved_by','second_approved_at','review_note','created_at']
-        read_only_fields = ['status','applied_by','reviewed_by','reviewed_at','review_note','created_at']
+        read_only_fields = ['status','applied_by','reviewed_by','reviewed_at','first_approved_by','first_approved_at','second_approved_by','second_approved_at','review_note','created_at']
     def validate(self, attrs):
         member = attrs.get('member', getattr(self.instance, 'member', None))
         product = attrs.get('product', getattr(self.instance, 'product', None))
