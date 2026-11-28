@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from .views import (
-    HealthView, BranchViewSet, SamityViewSet, MemberViewSet,
+    HealthView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet,
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
@@ -11,6 +11,9 @@ from .views import (
 router = DefaultRouter()
 router.register('branches', BranchViewSet, basename='branch')
 router.register('samities', SamityViewSet, basename='samity')
+router.register('samities-branch', BranchSamityViewSet, basename='branch-samity')
+router.register('employees', EmployeeViewSet, basename='employee')
+router.register('working-area-logs', WorkingAreaLogViewSet, basename='working-area-log')
 router.register('members', MemberViewSet, basename='member')
 router.register('loan-products', LoanProductViewSet, basename='loan-product')
 router.register('loan-applications', LoanApplicationViewSet, basename='loan-application')
