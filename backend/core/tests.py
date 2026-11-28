@@ -1279,3 +1279,59 @@ class PortfolioRiskReportTests(LoanAdvanceWorkflowTests):
         force_authenticate(invalid,user=self.user)
         rejected=PortfolioRiskReportView.as_view()(invalid)
         self.assertEqual(rejected.status_code,400)
+
+
+class LoanProvisioningPhase129Tests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from .models import LoanProduct, LoanApplication, LoanAccount, Installment, LoanProvisionPolicy, LoanProvisionRun, LoanProvisionLine
+        from .views import LoanProvisioningView
+        self.factory=APIRequestFactory()
+        self.view=LoanProvisioningView.as_view()
+        self.creator=get_user_model().objects.create_user(username='provision-creator')
+        self.approver=get_user_model().objects.create_user(username='provision-approver')
+        StaffProfile.objects.create(user=self.creator,role='admin',branch=None)
+        StaffProfile.objects.create(user=self.approver,role='accountant',branch=None)
+        org=Organization.objects.create(name='Provision Test',short_name='PRV')
+        self.branch=Branch.objects.create(organization=org,name='Provision Branch',code='PRV')
+        member=Member.objects.create(branch=self.branch,member_no='PRV-M-1',full_name='Test Member',approval_status='approved')
+        product=LoanProduct.objects.create(name='Provision Loan',code='PRV-L',annual_interest_rate=Decimal('12'),max_amount=Decimal('10000'))
+        application=LoanApplication.objects.create(member=member,product=product,requested_amount=Decimal('1000'),requested_periods=10,purpose='Test',applied_by=self.creator,status='disbursed')
+        self.loan=LoanAccount.objects.create(application=application,account_no='PRV-A-1',principal_amount=Decimal('1000'),total_interest=Decimal('100'),disbursed_on=date(2026,1,1))
+        Installment.objects.create(loan=self.loan,number=1,due_date=date(2026,10,14),principal_due=Decimal('1000'),interest_due=Decimal('100'))
+
+    def call_api(self,user,method,data=None,**kwargs):
+        request=getattr(self.factory,method)('/api/provisioning/',data or {},format='json')
+        force_authenticate(request,user=user)
+        return self.view(request,**kwargs)
+
+    def test_policy_requires_independent_approval_and_run_is_idempotent(self):
+        policy_response=self.call_api(self.creator,'post',{
+            'name':'SBPS internal test policy','reference':'PRV-POL-1','effective_from':'2026-01-01',
+            'rules':[{'min_dpd':0,'max_dpd':29,'rate_percent':'1.00'},{'min_dpd':30,'max_dpd':None,'rate_percent':'5.00'}]
+        })
+        self.assertEqual(policy_response.status_code,201)
+        policy_id=policy_response.data['id']
+        self.assertEqual(policy_response.data['status'],'pending')
+        self.assertEqual(self.call_api(self.creator,'post',{'action':'approve'},policy_id=policy_id).status_code,400)
+        approved=self.call_api(self.approver,'post',{'action':'approve'},policy_id=policy_id)
+        self.assertEqual(approved.status_code,200)
+        first=self.call_api(self.approver,'post',{'action':'run','policy_id':policy_id,'as_of':'2026-11-28','branch_id':self.branch.id})
+        second=self.call_api(self.approver,'post',{'action':'run','policy_id':policy_id,'as_of':'2026-11-28','branch_id':self.branch.id})
+        self.assertEqual(first.status_code,201)
+        self.assertEqual(second.status_code,200)
+        self.assertEqual(first.data['id'],second.data['id'])
+        self.assertEqual(first.data['loan_count'],1)
+        self.assertEqual(Decimal(first.data['required_provision']),Decimal('50.00'))
+        self.assertEqual(first.data['lines'][0]['days_past_due'],45)
+        self.assertEqual(LoanProvisionRun.objects.count(),1)
+        self.assertEqual(LoanProvisionLine.objects.count(),1)
+
+    def test_creator_cannot_approve_own_policy(self):
+        response=self.call_api(self.creator,'post',{
+            'name':'No self approval','reference':'PRV-POL-2','effective_from':'2026-01-01',
+            'rules':[{'min_dpd':0,'max_dpd':None,'rate_percent':'2'}]
+        })
+        result=self.call_api(self.creator,'post',{'action':'approve'},policy_id=response.data['id'])
+        self.assertEqual(result.status_code,400)
+        self.assertEqual(LoanProvisionPolicy.objects.get(pk=response.data['id']).status,'pending')
