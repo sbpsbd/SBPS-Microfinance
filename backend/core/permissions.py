@@ -51,7 +51,7 @@ class SBPSPermission(BasePermission):
             required = 'read'
         elif action in ('approve', 'reject'):
             required = 'approve'
-        elif action in ('disburse', 'collect', 'transact', 'post', 'reverse', 'submit', 'verify'):
+        elif action in ('disburse', 'collect', 'transact', 'post', 'reverse', 'submit', 'verify', 'match'):
             required = action
         elif action in ('create', 'update', 'partial_update', 'destroy'):
             required = 'update' if action in ('update', 'partial_update') else action
