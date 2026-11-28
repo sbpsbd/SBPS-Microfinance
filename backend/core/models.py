@@ -132,3 +132,12 @@ class Repayment(models.Model):
     received_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.receipt_no
+
+
+class RepaymentAllocation(models.Model):
+    repayment = models.ForeignKey(Repayment, on_delete=models.PROTECT, related_name='allocations')
+    installment = models.ForeignKey(Installment, on_delete=models.PROTECT, related_name='repayment_allocations')
+    principal_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    interest_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['repayment','installment'], name='unique_repayment_installment_allocation')]
