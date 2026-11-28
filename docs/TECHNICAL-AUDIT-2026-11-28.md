@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-11-28  
 **Audited baseline:** `d49e72ea26339cc7e4f5c597aa56605b7149027d`  
-**Remediation head:** `495d9ba86fedbf279959f888d307aa7f897e259d`  
+**Remediation head:** `86e18cc272d13ed4a3f8f4e5cd96b5fd8337579c`  
 **Remediation branch:** `audit/release-blockers-2026-11-28`  
 **Pull request:** https://github.com/sbpsbd/SBPS-Microfinance/pull/1
 
@@ -19,11 +19,11 @@ This is a targeted code review and remediation record, not an independent penetr
 | SEC-001 | High | Shared staff permission/branch-scope helpers and specialized financial API guards previously ignored employment status. | Fixed; regression tests pass in Backend CI |
 | SEC-002 | High | Unknown non-safe custom ViewSet actions previously fell back to read permission. | Fixed; regression test passes in Backend CI |
 | AUTH-001 | High | Web app lacked first-party login/logout and CSRF-aware session handling. | Implemented; login/logout, CSRF and resigned-staff tests pass; Web CI passes |
-| REL-001 | Critical release blocker | Production topology lacked local web serving and HTTPS reverse proxy. | Deployment files and image-only offline Compose added; CI config/build passes; real Windows/LAN install remains unverified |
+| REL-001 | Critical release blocker | Production topology lacked local web serving and HTTPS reverse proxy. | Deployment files and image-only offline Compose added; API/web image builds and Nginx config test pass; offline bundle artifact generated; real Windows/LAN install remains unverified |
 | REL-002 | High | Web dependencies used floating `latest` versions and had no lockfile. | Direct dependency versions pinned; lockfile still outstanding |
-| QA-001 | Critical release blocker | Financial acceptance needed stronger evidence for subledger/GL, statements, cashbook, trial balance, balance sheet, reversals and idempotency. | Expanded end-to-end tests pass; accountant-approved fixtures, concurrent stress and external bank reconciliation remain outstanding |
-| QA-002 | High | CI did not validate frontend container builds. | Backend CI now builds API and web images; Web CI builds frontend; Android build/integration remains untested |
-| OPS-001 | Critical release blocker | Offline provisioning, TLS, image packaging, encrypted backup and restore needed implementation/evidence. | TLS/image export/install assets added with checksums; encrypted backup and restore drill, signed manifest and real offline install remain outstanding |
+| QA-001 | Critical release blocker | Financial acceptance needed stronger evidence for subledger/GL, statements, cashbook, trial balance, balance sheet, reversals and idempotency. | Expanded end-to-end tests pass for transaction lifecycles, reversals, subledger/GL and statements; accountant-approved fixtures, concurrent stress and external bank reconciliation remain outstanding |
+| QA-002 | High | CI did not validate frontend container builds. | Backend CI builds API/web containers and parses deployment PowerShell scripts; Web CI builds frontend; Android build/integration remains untested |
+| OPS-001 | Critical release blocker | Offline provisioning, TLS, image packaging, encrypted backup and restore needed implementation/evidence. | TLS/image export/install assets added with checksums; offline bundle artifact generated; backup is still plaintext (encryption/key custody outstanding); restore drill, signed manifest and real offline install remain outstanding |
 | OPS-002 | High | Android client remains a starter and is not integrated with the branch LAN API. | Open |
 
 ## Remediation applied on the audit branch
