@@ -3112,13 +3112,13 @@ class LoanProvisioningView(APIView):
     def _role(self, user):
         if user.is_superuser: return 'admin'
         profile = getattr(user, 'staffprofile', None)
-        if not profile or not profile.is_active: return None
+        if not profile or not profile.is_active or profile.employment_status != 'active': return None
         return profile.role
 
     def _branch(self, user):
         if user.is_superuser: return None
         profile = getattr(user, 'staffprofile', None)
-        if not profile or not profile.is_active: return False
+        if not profile or not profile.is_active or profile.employment_status != 'active': return False
         if profile.branch_id is None and profile.role not in ('admin','manager'): return False
         return profile.branch_id
 
@@ -3255,7 +3255,7 @@ class LoanInsuranceView(APIView):
     def _role(self,user):
         if user.is_superuser: return 'admin'
         profile=getattr(user,'staffprofile',None)
-        return profile.role if profile and profile.is_active else None
+        return profile.role if profile and profile.is_active and profile.employment_status == 'active' else None
 
     def _branch(self,user):
         if user.is_superuser: return None
