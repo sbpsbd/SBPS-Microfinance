@@ -24,6 +24,7 @@ class OperationalAccountingTests(TestCase):
             cash_account=self.cash,
             bank_account=self.bank,
             mobile_money_account=self.mobile,
+            other_receipts_account=self.mobile,
             loan_receivable_account=self.loan,
             loan_interest_income_account=self.interest,
             member_savings_liability_account=self.savings,
