@@ -2,49 +2,60 @@
 
 ## Deployment decision
 
-The first release target is **offline-first, locally hosted, and locally stored**. One dedicated SBPS office server will host the application and PostgreSQL database on the office LAN. Office computers use a browser; Android devices may connect over the same LAN when the mobile client is complete.
+The approved v1 target is **separate, independent offline local deployments at multiple SBPS branches**. Each branch has its own local application server, PostgreSQL database, branch-scoped users and records, TLS identity, and encrypted backup process. Head office has its own instance if it uses the system.
 
-Normal office operations must continue without public internet access. Cloud hosting, remote access, multi-branch database synchronization and payment-provider integrations are not part of offline v1.
+Every branch must operate without public internet access or dependency on another branch. There is no shared live database or automatic cross-branch synchronization in v1. See [Independent Offline Branch Deployment](OFFLINE-LOCAL-DEPLOYMENT.md).
 
-See [Offline Local Deployment Guide](OFFLINE-LOCAL-DEPLOYMENT.md).
-
-## Phase 1: Foundation
-- [x] Django REST API and PostgreSQL project foundation.
+## Phase 1: Foundation and branch tenancy
+- [x] Django REST API and PostgreSQL foundation.
 - [x] React web and Expo Android starter clients.
 - [x] Docker development setup and environment-based configuration.
 - [x] Organization, branch, staff, and audit foundation models.
+- [ ] Finalize immutable branch code and per-installation identity provisioning.
+- [ ] Audit every API, report, export, file and approval path for server-side branch isolation.
+- [ ] Define globally unique IDs, branch-scoped receipt/voucher numbering and idempotency keys.
+- [ ] Add automated cross-branch isolation and tenant-boundary regression tests.
 
-## Phase 2: Core operations
+## Phase 2: Core microfinance operations
 - [x] Member and samity model/API foundation.
 - [x] Loan products, applications, approval/rejection, disbursement schedules, repayment receipts and installment allocation foundation.
 - [x] Savings products, member savings accounts, deposits and withdrawal validation.
-- [x] Chart of accounts, draft journal entries, balanced-posting validation and posted-entry locking.
-- [ ] Daily field collection interface, member statements, reversals and cashbook posting.
+- [x] Chart of accounts, draft journals, balanced-posting validation and posted-entry locking.
+- [ ] Complete field collection, member statements, reversals and cashbook posting.
 - [ ] Production-grade role permissions and complete maker-checker controls.
+- [ ] Validate all transaction retry, concurrency, duplicate receipt and reversal behavior.
 
 ## Phase 3: Finance and compliance
-- [ ] Automatically post loan disbursements, loan repayments, savings deposits/withdrawals and fees to the general ledger.
+- [ ] Automatically post all approved loan, savings, fee and collection workflows to the GL.
 - [ ] Cash/bank books, vouchers, bank reconciliation and teller close.
-- [x] Trial balance, income/expenditure, balance sheet, account ledger and selected-account cashbook report API foundation.
+- [x] Trial balance, income/expenditure, balance sheet, account ledger and selected cashbook report API foundation.
 - [ ] Savings interest accrual/payment and financial statement validation.
-- [ ] Branch-wise reports, MRA/PKSF reporting templates and reconciliation controls.
+- [ ] Branch-level MRA/PKSF reporting templates and reconciliation controls, with accountant/regulatory validation.
 
-## Phase 4: Local web pilot
-- [ ] Complete guided web workflows and replace prompt-based actions with validated forms.
-- [ ] Package the web frontend, Django API, PostgreSQL and local HTTPS reverse proxy as one installable local stack.
-- [ ] Ensure all assets, fonts and dependencies are served locally without public CDN calls.
-- [ ] Add local server health monitoring, startup recovery, logs and versioned upgrade/rollback.
-- [ ] Complete branch-scoped authorization, MFA or approved local authentication policy, secure sessions and immutable audit events.
-- [ ] Complete offline LAN acceptance testing with WAN disconnected.
-- [ ] Complete encrypted local backup and tested restore drill.
-- [ ] Independent accounting, regulatory and security validation before live use.
-- [ ] SBPS user acceptance and one-branch pilot approval.
+## Phase 4: Repeatable offline branch release
+- [ ] Complete guided web workflows; replace prompt-based actions with validated forms.
+- [ ] Package frontend, Django API, PostgreSQL and local HTTPS reverse proxy as a versioned offline stack.
+- [ ] Eliminate public CDN, remote font, analytics and internet dependencies from required workflows.
+- [ ] Create branch provisioning process: branch code, installation ID, isolated secrets, TLS identity, admin setup and network config.
+- [ ] Build offline installation/update/rollback/diagnostics scripts and signed/checksummed release bundle.
+- [ ] Add health monitoring, disk-space alerts, logs, startup recovery and safe migration process.
+- [ ] Implement per-branch encrypted backup, retention, restore and disaster-recovery drill.
+- [ ] Complete WAN-disconnected, concurrency, branch-isolation and security acceptance tests.
+- [ ] Pilot at one branch first; approve repeatable rollout only after management and accountant sign-off.
 
-## Phase 5: Android and later extensions
-- [ ] Connect Android app to the office LAN API with secure device authentication.
-- [ ] Test Android behavior when WAN is unavailable but office Wi-Fi is available.
-- [ ] Design an offline field collection queue only if required; include idempotent sync, conflict detection, device registration and supervisor reconciliation.
-- [ ] Evaluate cloud backup, remote access, multi-site sync and payment integrations as separate approved projects.
+## Phase 5: Android branch client
+- [ ] Connect Android app securely to its own branch LAN API.
+- [ ] Register and authorize devices; handle branch server address and certificate trust safely.
+- [ ] Test WAN outage while branch Wi-Fi remains available.
+- [ ] If field staff must work outside branch Wi-Fi, design encrypted offline capture queue, device binding, idempotent upload, conflict review and supervisor reconciliation as a separate capability.
 
-## Important
-The local office LAN is still a network: the server and LAN must be running for multiple devices to share the same database. A fully standalone single-PC deployment is a separate option. Never synchronize databases by copying PostgreSQL data files or merging independently accepted financial transactions. The current code remains a development foundation and must not be used for real member records or live financial transactions until release gates are passed.
+## Phase 6: Controlled head-office consolidation (future, not v1)
+- [ ] Approve data-sharing scope, governance, central reporting model and branch provenance.
+- [ ] Design versioned, signed/encrypted, append-only branch export packages.
+- [ ] Build idempotent central import, duplicate detection, quarantine, reconciliation and import audit.
+- [ ] Start with one-way reporting consolidation; do not silently merge or overwrite branch financial transactions.
+- [ ] Consider bidirectional synchronization only after a separate conflict-resolution and accounting design is approved.
+
+## Release rule
+
+The repository is an active development foundation, not a production-ready financial system. Use synthetic data until each pilot branch passes accounting, security, branch-isolation, offline, backup/restore and user-acceptance gates. Never merge databases by copying PostgreSQL data files.
