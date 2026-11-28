@@ -196,7 +196,7 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
             loan.save(update_fields=['status'])
         principal_paid = sum((a.principal_amount for a in repayment.allocations.all()), Decimal('0.00'))
         interest_paid = sum((a.interest_amount for a in repayment.allocations.all()), Decimal('0.00'))
-        channel_account = {'cash':'cash_account', 'bank':'bank_account', 'bkash':'mobile_money_account', 'nagad':'mobile_money_account', 'other':'mobile_money_account'}[repayment.payment_channel]
+        channel_account = {'cash':'cash_account', 'bank':'bank_account', 'bkash':'mobile_money_account', 'nagad':'mobile_money_account', 'other':'other_receipts_account'}[repayment.payment_channel]
         debit_items = [(channel_account, repayment.amount)]
         credit_items = []
         if principal_paid: credit_items.append(('loan_receivable_account', principal_paid))
