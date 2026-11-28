@@ -259,3 +259,89 @@ class JournalEntryViewSet(viewsets.ModelViewSet):
         entry.posted_at = timezone.now()
         entry.save(update_fields=['status','posted_by','posted_at'])
         return Response(self.get_serializer(entry).data)
+
+
+# Financial reports are based only on posted double-entry journal lines.
+from django.db.models import Sum, Q
+from django.utils.dateparse import parse_date
+from .models import ChartOfAccount, JournalEntry, JournalLine
+
+def report_dates(request):
+    date_from = parse_date(request.query_params.get('date_from','1900-01-01'))
+    date_to = parse_date(request.query_params.get('date_to',timezone.localdate().isoformat()))
+    if not date_from or not date_to or date_from > date_to:
+        raise ValidationError({'date_range':'Provide valid date_from and date_to (YYYY-MM-DD), with date_from not after date_to.'})
+    return date_from, date_to
+
+def posted_lines(date_from, date_to):
+    return JournalLine.objects.filter(entry__status='posted',entry__entry_date__gte=date_from,entry__entry_date__lte=date_to).select_related('entry','account')
+
+class TrialBalanceReportView(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request):
+        date_from,date_to=report_dates(request)
+        accounts=ChartOfAccount.objects.filter(is_active=True).order_by('code')
+        rows=[]
+        total_debit=Decimal('0.00'); total_credit=Decimal('0.00')
+        for account in accounts:
+            totals=posted_lines(date_from,date_to).filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
+            debit=totals['debit'] or Decimal('0.00'); credit=totals['credit'] or Decimal('0.00')
+            balance=debit-credit
+            rows.append({'code':account.code,'account':account.name,'type':account.account_type,'debit_balance':max(balance,Decimal('0.00')),'credit_balance':max(-balance,Decimal('0.00'))})
+            total_debit += max(balance,Decimal('0.00')); total_credit += max(-balance,Decimal('0.00'))
+        return Response({'basis':'posted_journal_entries_only','date_from':date_from,'date_to':date_to,'accounts':rows,'total_debit':total_debit,'total_credit':total_credit,'balanced':total_debit==total_credit})
+
+class IncomeExpenditureReportView(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self,request):
+        date_from,date_to=report_dates(request)
+        rows=[]
+        income=Decimal('0.00'); expense=Decimal('0.00')
+        for account in ChartOfAccount.objects.filter(is_active=True,account_type__in=['income','expense']).order_by('code'):
+            totals=posted_lines(date_from,date_to).filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
+            amount=(totals['credit'] or Decimal('0.00'))-(totals['debit'] or Decimal('0.00')) if account.account_type=='income' else (totals['debit'] or Decimal('0.00'))-(totals['credit'] or Decimal('0.00'))
+            if account.account_type=='income': income += amount
+            else: expense += amount
+            rows.append({'code':account.code,'account':account.name,'type':account.account_type,'amount':amount})
+        return Response({'basis':'posted_journal_entries_only','date_from':date_from,'date_to':date_to,'accounts':rows,'total_income':income,'total_expenditure':expense,'surplus_or_deficit':income-expense})
+
+class BalanceSheetReportView(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self,request):
+        date_from,date_to=report_dates(request)
+        rows=[]; assets=Decimal('0.00'); liabilities=Decimal('0.00'); equity=Decimal('0.00'); income=Decimal('0.00'); expense=Decimal('0.00')
+        for account in ChartOfAccount.objects.filter(is_active=True).order_by('code'):
+            totals=posted_lines(date_from,date_to).filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
+            debit=totals['debit'] or Decimal('0.00'); credit=totals['credit'] or Decimal('0.00')
+            if account.account_type=='asset': balance=debit-credit; assets += balance
+            elif account.account_type=='liability': balance=credit-debit; liabilities += balance
+            elif account.account_type=='equity': balance=credit-debit; equity += balance
+            elif account.account_type=='income': balance=credit-debit; income += balance
+            else: balance=debit-credit; expense += balance
+            rows.append({'code':account.code,'account':account.name,'type':account.account_type,'balance':balance})
+        current_surplus=income-expense
+        return Response({'basis':'posted_journal_entries_only','as_of':date_to,'accounts':rows,'total_assets':assets,'total_liabilities':liabilities,'total_equity':equity,'current_period_surplus':current_surplus,'total_liabilities_and_equity':liabilities+equity+current_surplus,'balanced':assets==liabilities+equity+current_surplus})
+
+class AccountLedgerReportView(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self,request):
+        date_from,date_to=report_dates(request)
+        account_id=request.query_params.get('account_id')
+        if not account_id: raise ValidationError({'account_id':'This query parameter is required.'})
+        try: account=ChartOfAccount.objects.get(pk=account_id)
+        except (ChartOfAccount.DoesNotExist,ValueError): raise ValidationError({'account_id':'Unknown chart-of-account ID.'})
+        lines=posted_lines(date_from,date_to).filter(account=account).order_by('entry__entry_date','entry_id','id')
+        running=Decimal('0.00'); rows=[]
+        for line in lines:
+            running += line.debit-line.credit
+            rows.append({'date':line.entry.entry_date,'voucher_no':line.entry.voucher_no,'narration':line.entry.narration,'description':line.description,'debit':line.debit,'credit':line.credit,'running_debit_less_credit':running})
+        return Response({'basis':'posted_journal_entries_only','account':{'id':account.id,'code':account.code,'name':account.name,'type':account.account_type},'date_from':date_from,'date_to':date_to,'entries':rows,'period_debit':sum((x['debit'] for x in rows),Decimal('0.00')),'period_credit':sum((x['credit'] for x in rows),Decimal('0.00')),'closing_debit_less_credit':running})
+
+class CashbookReportView(AccountLedgerReportView):
+    """Cashbook view for a selected cash/bank ledger account; account classification is configured in the COA."""
+    def get(self,request):
+        response=super().get(request)
+        data=response.data
+        data['report']='cashbook_or_bankbook'
+        data['note']='Select the cash or bank chart-of-account ID. This report shows posted journal movements only.'
+        return response
