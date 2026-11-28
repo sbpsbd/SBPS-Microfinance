@@ -1495,3 +1495,30 @@ class StaffAccessHardeningTests(TestCase):
 
         self.assertTrue(SBPSPermission().has_permission(request, self.view))
         self.assertEqual(staff_branch(self.user), self.branch.pk)
+
+
+from .views import LoanProvisioningView, LoanInsuranceView
+
+
+class SpecializedFinancialViewAccessTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(username='special-finance-access-officer')
+        organization = Organization.objects.create(name='Special Finance Test', short_name='SPECIAL')
+        branch = Branch.objects.create(organization=organization, name='Special Branch', code='SPECIAL')
+        self.profile = StaffProfile.objects.create(
+            user=self.user, branch=branch, role='accountant',
+            employment_status='active', is_active=True,
+        )
+
+    def test_provisioning_view_rejects_resigned_staff(self):
+        self.profile.employment_status = 'resigned'
+        self.profile.save(update_fields=['employment_status'])
+        self.assertIsNone(LoanProvisioningView()._role(self.user))
+        self.assertIs(LoanProvisioningView()._branch(self.user), False)
+
+    def test_insurance_view_rejects_resigned_staff(self):
+        self.profile.employment_status = 'resigned'
+        self.profile.save(update_fields=['employment_status'])
+        self.assertIsNone(LoanInsuranceView()._role(self.user))
+        self.assertIs(LoanInsuranceView()._branch(self.user), False)
