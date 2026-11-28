@@ -259,3 +259,28 @@ All endpoints are read-only and use the existing branch reporting scope. They re
 Reference context: PKSF PRA Guideline Version 3 describes indicators whose sources include POMIS-4 and POMIS-5A; published PO annual reports illustrate POMIS-4 month/year/cumulative columns. These sources are useful context, not confirmation of the currently applicable official form. See https://pksf.org.bd/wp-content/uploads/2018/07/PRA-Guideline-for-Version-3.pdf and https://icda-bd.org/wp-content/uploads/2024/02/Annual-Report-2022-2023.pdf.
 
 Do not submit these preliminary extracts to PKSF or MRA. Confirm the current official template and mapping with PKSF/MRA, reconcile each line to audited books, and run runtime/database tests before regulatory use.
+
+
+## Phase 7.4 – MRA MFI-DBMS preparatory reporting
+
+The application now provides two internal MRA-oriented data endpoints:
+
+- `GET /api/reports/mra/operational-summary/?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD&branch_id={id}`
+  - Organization/branch/samity counts, current member status, active staff by role, and loan/savings operational aggregates grouped by gender.
+  - Loan disbursement and repayments are period-filtered; principal outstanding and overdue amounts are derived from installment schedules.
+- `GET /api/reports/mra/data-readiness/?date_to=YYYY-MM-DD&branch_id={id}`
+  - Reports which MRA-related data categories are represented in the current schema and which important categories are not yet captured.
+
+Both endpoints are read-only, require normal API authentication/permissions, and apply the existing branch reporting scope.
+
+**Regulatory caution:** MRA's official MFI-DBMS is a national sector database; these endpoints are internal extracts and do not connect to or submit data to MRA. MRA's published material includes operational-management information such as general-body/executive-body meeting details, policy availability and staffing disclosures. The current SBPS schema does not capture all of those fields, and the readiness endpoint marks them as missing rather than inventing values. Current MRA legislative listings include the Microcredit Information Regulations, 2020. Consult the current MRA system, instructions and forms for exact reporting periods, field definitions and submission requirements.
+
+The overdue figure is a system-derived aging indicator, not an MRA-approved classification or loan-loss provision calculation. MRA circular letter 84 dated 30 December 2025 concerns loan-loss reserves; this implementation intentionally does not infer its rates or classifications. A configurable, effective-dated policy engine must be built from the complete current circular and any superseding instructions before provision figures are generated.
+
+Official references:
+- MRA MFI-DBMS: https://ndb.mra.gov.bd/mra_web/
+- MRA legislative information: https://mra.gov.bd/pages/legislative-informations
+- MRA circulars: https://mra.gov.bd/pages/notification-circulars
+- MRA annual reports: https://mra.gov.bd/pages/annual-reports
+
+Do not treat these reports as a compliance certificate or upload them as official MRA returns. Validate the exact current reporting template and reconcile the extracts to approved books and source registers first.
