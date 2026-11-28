@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "backend/core/**"
+      - "backend/core/models.py"
       - "backend/config/**"
       - "backend/requirements.txt"
       - ".github/workflows/generate-initial-migration.yml"
