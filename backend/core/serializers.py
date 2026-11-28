@@ -331,3 +331,111 @@ class BankStatementLineSerializer(serializers.ModelSerializer):
         if self.instance and self.instance.matched_journal_line_id:
             raise serializers.ValidationError('A matched statement line cannot be edited.')
         return attrs
+
+
+from .models import (
+    Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling,
+    ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule,
+)
+
+class DesignationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Designation
+        fields = '__all__'
+        read_only_fields = ['created_at']
+
+
+class InvestorSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Investor
+        fields = '__all__'
+        read_only_fields = ['created_at']
+    def validate_opening_investment(self, value):
+        if value < 0:
+            raise serializers.ValidationError('Opening investment cannot be negative.')
+        return value
+
+
+class LoanPurposeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LoanPurpose
+        fields = '__all__'
+        read_only_fields = ['created_at']
+
+
+class HolidaySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Holiday
+        fields = '__all__'
+    def validate(self, attrs):
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        holiday_type = attrs.get('holiday_type', getattr(self.instance, 'holiday_type', 'public'))
+        if holiday_type == 'branch' and branch is None:
+            raise serializers.ValidationError({'branch': 'A branch-specific holiday must identify a branch.'})
+        if holiday_type != 'branch' and branch is not None:
+            raise serializers.ValidationError({'branch': 'Only branch-specific holidays may be assigned to a branch.'})
+        return attrs
+
+
+class ProcessConfigSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProcessConfig
+        fields = '__all__'
+        read_only_fields = ['updated_at']
+
+
+class ApprovalCeilingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ApprovalCeiling
+        fields = '__all__'
+    def validate_maximum_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError('Approval ceiling must be greater than zero.')
+        return value
+
+
+class ProductMappingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProductMapping
+        fields = '__all__'
+        read_only_fields = ['updated_at']
+    def validate(self, attrs):
+        purpose = attrs.get('purpose', getattr(self.instance, 'purpose', None))
+        if purpose and not purpose.is_active:
+            raise serializers.ValidationError({'purpose': 'An inactive purpose cannot be mapped.'})
+        return attrs
+
+
+class AccountMappingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AccountMapping
+        fields = '__all__'
+        read_only_fields = ['updated_at']
+    def validate(self, attrs):
+        loan = attrs.get('loan_product', getattr(self.instance, 'loan_product', None))
+        savings = attrs.get('savings_product', getattr(self.instance, 'savings_product', None))
+        debit = attrs.get('debit_account', getattr(self.instance, 'debit_account', None))
+        credit = attrs.get('credit_account', getattr(self.instance, 'credit_account', None))
+        if bool(loan) == bool(savings):
+            raise serializers.ValidationError('Select exactly one loan product or savings product.')
+        if debit and credit and debit.pk == credit.pk:
+            raise serializers.ValidationError('Debit and credit accounts must be different.')
+        if debit and not debit.is_active:
+            raise serializers.ValidationError({'debit_account': 'Debit account must be active.'})
+        if credit and not credit.is_active:
+            raise serializers.ValidationError({'credit_account': 'Credit account must be active.'})
+        return attrs
+
+
+class ApplicationSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ApplicationSetting
+        fields = '__all__'
+        read_only_fields = ['updated_at']
+
+
+class FamilyGraceRuleSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FamilyGraceRule
+        fields = '__all__'
+        read_only_fields = ['updated_at']
