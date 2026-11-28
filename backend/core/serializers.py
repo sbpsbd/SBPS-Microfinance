@@ -244,3 +244,43 @@ class TellerCloseSerializer(serializers.ModelSerializer):
             if value is not None and value < 0:
                 raise serializers.ValidationError({field: 'Cash balances cannot be negative.'})
         return attrs
+
+
+from .models import FieldCollectionSheet
+
+
+class FieldCollectionSheetSerializer(serializers.ModelSerializer):
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    samity_code = serializers.CharField(source='samity.code', read_only=True)
+    samity_name = serializers.CharField(source='samity.name', read_only=True)
+    field_officer_name = serializers.CharField(source='field_officer.get_full_name', read_only=True)
+    verified_by_name = serializers.CharField(source='verified_by.get_full_name', read_only=True)
+
+    class Meta:
+        model = FieldCollectionSheet
+        fields = [
+            'id', 'branch', 'branch_name', 'samity', 'samity_code', 'samity_name',
+            'business_date', 'field_officer', 'field_officer_name',
+            'cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected',
+            'cash_handed_over', 'cash_received', 'handover_variance', 'status', 'notes',
+            'submitted_at', 'verified_by', 'verified_by_name', 'verified_at', 'created_at',
+        ]
+        read_only_fields = [
+            'branch', 'field_officer', 'cash_repayment_total', 'cash_savings_deposit_total',
+            'total_cash_collected', 'cash_handed_over', 'cash_received', 'handover_variance',
+            'status', 'submitted_at', 'verified_by', 'verified_at', 'created_at',
+        ]
+
+    def validate(self, attrs):
+        user = self.context['request'].user
+        assigned = staff_branch(user)
+        samity = attrs.get('samity', getattr(self.instance, 'samity', None))
+        if assigned is False:
+            raise serializers.ValidationError('An active staff profile is required.')
+        if samity is None or not samity.is_active:
+            raise serializers.ValidationError({'samity': 'Select an active samity.'})
+        if assigned is not None and samity.branch_id != assigned:
+            raise serializers.ValidationError({'samity': 'You can only prepare collections for your assigned branch.'})
+        if self.instance and self.instance.status != 'draft':
+            raise serializers.ValidationError('Only draft collection sheets can be edited.')
+        return attrs
