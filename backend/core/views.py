@@ -1321,3 +1321,156 @@ class PKSFFinancialReportView(APIView):
             })
 
         raise ValidationError({'report_key': 'Supported preliminary financial extracts: pomis-4, pomis-5, pomis-5a, pomis-6.'})
+
+
+class MRADataReportView(APIView):
+    """MRA-oriented MFI-DBMS operational data extract and data-readiness inventory."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request, report_key):
+        date_from, date_to = report_dates(request)
+        branch_id = report_branch_id(request)
+
+        branches = Branch.objects.filter(is_active=True)
+        members = Member.objects.all()
+        samities = Samity.objects.all()
+        staff = StaffProfile.objects.filter(is_active=True)
+        loans = LoanAccount.objects.filter(disbursed_on__lte=date_to).select_related(
+            'application__member', 'application__product'
+        ).prefetch_related('installments')
+        savings = SavingsAccount.objects.filter(opened_on__lte=date_to).select_related(
+            'member', 'product'
+        ).prefetch_related('transactions')
+
+        if branch_id is not None:
+            branches = branches.filter(pk=branch_id)
+            members = members.filter(branch_id=branch_id)
+            samities = samities.filter(branch_id=branch_id)
+            staff = staff.filter(branch_id=branch_id)
+            loans = loans.filter(application__member__branch_id=branch_id)
+            savings = savings.filter(member__branch_id=branch_id)
+
+        if report_key == 'operational-summary':
+            gender_summary = []
+            for gender in ('male', 'female', 'other', ''):
+                group_members = members.filter(gender=gender)
+                group_loans = loans.filter(application__member__gender=gender)
+                group_savings = savings.filter(member__gender=gender)
+                disbursed_period = group_loans.filter(disbursed_on__gte=date_from, disbursed_on__lte=date_to)
+                principal_disbursed = sum(
+                    (loan.principal_amount for loan in disbursed_period), Decimal('0.00')
+                )
+                principal_outstanding = Decimal('0.00')
+                overdue_principal = Decimal('0.00')
+                overdue_interest = Decimal('0.00')
+                for loan in group_loans:
+                    for installment in loan.installments.all():
+                        principal_left = max(installment.principal_due - installment.principal_paid, Decimal('0.00'))
+                        interest_left = max(installment.interest_due - installment.interest_paid, Decimal('0.00'))
+                        principal_outstanding += principal_left
+                        if installment.due_date < date_to and (principal_left + interest_left) > 0:
+                            overdue_principal += principal_left
+                            overdue_interest += interest_left
+                savings_balance = Decimal('0.00')
+                savings_deposits = Decimal('0.00')
+                savings_withdrawals = Decimal('0.00')
+                for account in group_savings:
+                    for txn in account.transactions.filter(transaction_date__lte=date_to):
+                        if txn.transaction_type in ('deposit', 'interest'):
+                            savings_balance += txn.amount
+                        else:
+                            savings_balance -= txn.amount
+                        if date_from <= txn.transaction_date <= date_to:
+                            if txn.transaction_type == 'deposit':
+                                savings_deposits += txn.amount
+                            elif txn.transaction_type == 'withdrawal':
+                                savings_withdrawals += txn.amount
+                repayment_total = Repayment.objects.filter(
+                    loan__in=group_loans, received_on__gte=date_from, received_on__lte=date_to
+                ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+                gender_summary.append({
+                    'gender': gender or 'unspecified',
+                    'current_member_count': group_members.count(),
+                    'active_member_count': group_members.filter(status='active').count(),
+                    'borrowers_with_disbursed_loan_as_of_date': group_loans.values('application__member_id').distinct().count(),
+                    'loan_accounts_disbursed_in_period': disbursed_period.count(),
+                    'principal_disbursed_in_period': principal_disbursed,
+                    'repayments_received_in_period': repayment_total,
+                    'principal_outstanding_from_installment_schedule': principal_outstanding,
+                    'overdue_principal_due_before_as_of_date': overdue_principal,
+                    'overdue_interest_due_before_as_of_date': overdue_interest,
+                    'savings_account_count': group_savings.count(),
+                    'member_savings_balance': savings_balance,
+                    'savings_deposits_in_period': savings_deposits,
+                    'savings_withdrawals_in_period': savings_withdrawals,
+                })
+
+            staff_by_role = []
+            for role in ('admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'):
+                staff_by_role.append({'role': role, 'active_staff_count': staff.filter(role=role).count()})
+            organization = Organization.objects.first()
+            return Response({
+                'report': report_key,
+                'basis': 'current_master_data_and_operational_subledgers',
+                'regulatory_status': 'internal_preparatory_extract_not_an_official_mra_submission',
+                'organization': {
+                    'name': organization.name if organization else None,
+                    'short_name': organization.short_name if organization else None,
+                    'registration_reference': organization.registration_reference if organization else None,
+                },
+                'branch_id': branch_id,
+                'date_from': date_from,
+                'date_to': date_to,
+                'organization_structure': {
+                    'active_branch_count': branches.count(),
+                    'samity_count': samities.count(),
+                    'active_samity_count': samities.filter(is_active=True).count(),
+                    'current_member_count': members.count(),
+                    'active_member_count': members.filter(status='active').count(),
+                    'inactive_member_count': members.filter(status='inactive').count(),
+                    'closed_member_count': members.filter(status='closed').count(),
+                    'active_staff_count': staff.count(),
+                    'staff_by_role': staff_by_role,
+                },
+                'gender_summary': gender_summary,
+                'limitations': [
+                    'Member and staff figures represent current records, not historical headcounts at a past reporting date.',
+                    'Overdue is calculated from unpaid installment amounts with due_date strictly before date_to; it is not an MRA-approved classification or provisioning calculation.',
+                    'Loan outstanding is derived from installment schedules, not an independently reconciled loan-control ledger.',
+                    'Savings balance is reconstructed from recorded transactions; opening balance adjustments and historical member status are not separately modelled.',
+                    'No official MRA report line mapping or submission file format is asserted.',
+                ],
+            })
+
+        if report_key == 'data-readiness':
+            organization = Organization.objects.first()
+            checks = [
+                {'key': 'organization_name', 'available': bool(organization and organization.name), 'note': 'Organization name is stored.'},
+                {'key': 'registration_reference', 'available': bool(organization and organization.registration_reference), 'note': 'Registration reference is stored but may need the exact MRA certificate number.'},
+                {'key': 'branch_master', 'available': branches.exists(), 'note': 'Branch code, name and address are available.'},
+                {'key': 'samity_master', 'available': samities.exists(), 'note': 'Samity code, meeting day and location are available.'},
+                {'key': 'member_demographics', 'available': members.exists(), 'note': 'Member number, name, gender, joined date and current status are available.'},
+                {'key': 'loan_subledger', 'available': loans.exists(), 'note': 'Loan account, disbursement date, principal and installment schedule are available.'},
+                {'key': 'savings_subledger', 'available': savings.exists(), 'note': 'Savings accounts and dated deposit, withdrawal and interest transactions are available.'},
+                {'key': 'staff_role_and_branch', 'available': staff.exists(), 'note': 'Active staff role and branch are available.'},
+                {'key': 'governing_body_and_executive_body', 'available': False, 'note': 'General body and executive body membership/meeting details are not modelled.'},
+                {'key': 'organizational_policy_register', 'available': False, 'note': 'Service rules, finance policy, savings/credit policy, AML guidance and citizen charter status are not modelled.'},
+                {'key': 'regional_and_head_office_hr', 'available': False, 'note': 'Regional/head-office staffing and gender breakdown are not modelled.'},
+                {'key': 'salary_range_and_designations', 'available': False, 'note': 'Highest/lowest salary and related designation disclosures are not modelled.'},
+                {'key': 'grants_subsidies_and_fund_sources', 'available': False, 'note': 'Dedicated grant/subsidy/fund-source subledgers and program allocation are not modelled.'},
+                {'key': 'loan_loss_reserve_policy_and_provision', 'available': False, 'note': 'No configurable MRA circular-based classification/provision engine is implemented.'},
+                {'key': 'write_off_register', 'available': False, 'note': 'No dedicated write-off approval, recovery and cumulative write-off register is implemented.'},
+                {'key': 'audited_financial_statement_disclosures', 'available': False, 'note': 'Auditor opinion, accounting policy notes and audit annexure disclosures are not modelled as a controlled filing.'},
+            ]
+            return Response({
+                'report': report_key,
+                'regulatory_status': 'internal_gap_assessment_not_an_mra_compliance_certificate',
+                'branch_id': branch_id,
+                'as_of': date_to,
+                'checks': checks,
+                'available_count': sum(1 for item in checks if item['available']),
+                'missing_count': sum(1 for item in checks if not item['available']),
+                'warning': 'A data field marked available does not establish regulatory accuracy, completeness, approval or submission compliance.',
+            })
+
+        raise ValidationError({'report_key': 'Supported MRA extracts: operational-summary, data-readiness.'})
