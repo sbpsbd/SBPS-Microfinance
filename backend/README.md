@@ -85,3 +85,13 @@ StaffProfile.objects.update_or_create(user=user, defaults={'branch': branch, 'ro
 ```
 
 **Security limitations:** This is an initial control layer, not a production security certification. Loan/savings approval workflows are not yet uniformly maker-checker; accounting reports and journal entries still lack a branch dimension; branch assignment must be checked on every write path and admin access; audit coverage is not yet universal. Generate and apply a migration for the StaffProfile changes, run automated tests, and perform role/branch penetration tests before using real member or financial data.
+
+
+### Phase 6.2 – audit coverage and approval queue
+
+- All mutating requests under `/api/` now create an audit event with actor, HTTP method, route and response status. Request bodies and credentials are deliberately not logged.
+- Financial reporting APIs now use the SBPS staff-role permission policy instead of generic authenticated-user access.
+- Read-only approval queue: `GET /api/approvals/queue/` returns submitted loan applications for the staff member's branch and draft journal entries for authorized accounting approvers. Journal entries remain organization-wide until branch is modeled on the ledger.
+- Explicit approval actions remain `/api/loan-applications/{id}/approve/` and `/api/journal-entries/{id}/post/`; maker-checker checks apply to loan applicant/reviewer and journal creator/poster.
+
+**Important:** The audit middleware logs metadata after a response; it is not a tamper-proof external audit store. Django superusers bypass API role checks. This stage still requires runtime migration, integration tests and security review before production.
