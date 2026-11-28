@@ -4,7 +4,7 @@ from .views import (
     HealthView, BranchViewSet, SamityViewSet, MemberViewSet,
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
-    JournalEntryViewSet, TellerCloseViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
+    JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
     BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView,
 )
 
@@ -20,6 +20,7 @@ router.register('savings-accounts', SavingsAccountViewSet, basename='savings-acc
 router.register('chart-of-accounts', ChartOfAccountViewSet, basename='chart-of-account')
 router.register('journal-entries', JournalEntryViewSet, basename='journal-entry')
 router.register('teller-closes', TellerCloseViewSet, basename='teller-close')
+router.register('bank-statement-lines', BankStatementLineViewSet, basename='bank-statement-line')
 router.register('field-collection-sheets', FieldCollectionSheetViewSet, basename='field-collection-sheet')
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
