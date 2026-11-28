@@ -60,3 +60,42 @@ class RepaymentAdmin(admin.ModelAdmin):
 @admin.register(RepaymentAllocation)
 class RepaymentAllocationAdmin(admin.ModelAdmin):
     list_display = ('repayment','installment','principal_amount','interest_amount')
+
+
+from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine
+
+@admin.register(SavingsProduct)
+class SavingsProductAdmin(admin.ModelAdmin):
+    list_display = ('code','name','annual_interest_rate','minimum_balance','is_withdrawable','is_active')
+    list_filter = ('is_withdrawable','is_active')
+    search_fields = ('code','name')
+
+@admin.register(SavingsAccount)
+class SavingsAccountAdmin(admin.ModelAdmin):
+    list_display = ('account_no','member','product','opened_on','status')
+    list_filter = ('status','product')
+    search_fields = ('account_no','member__member_no','member__full_name')
+
+@admin.register(SavingsTransaction)
+class SavingsTransactionAdmin(admin.ModelAdmin):
+    list_display = ('transaction_no','account','transaction_type','amount','transaction_date','channel','received_by')
+    list_filter = ('transaction_type','channel','transaction_date')
+    search_fields = ('transaction_no','account__account_no','reference')
+
+@admin.register(ChartOfAccount)
+class ChartOfAccountAdmin(admin.ModelAdmin):
+    list_display = ('code','name','account_type','parent','is_control_account','is_active')
+    list_filter = ('account_type','is_control_account','is_active')
+    search_fields = ('code','name')
+
+class JournalLineInline(admin.TabularInline):
+    model = JournalLine
+    extra = 2
+
+@admin.register(JournalEntry)
+class JournalEntryAdmin(admin.ModelAdmin):
+    list_display = ('voucher_no','entry_date','narration','status','created_by','posted_by')
+    list_filter = ('status','entry_date')
+    search_fields = ('voucher_no','narration')
+    inlines = [JournalLineInline]
+    readonly_fields = ('status','posted_by','posted_at','created_by')
