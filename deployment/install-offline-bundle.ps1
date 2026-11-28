@@ -9,7 +9,7 @@ $expected=(Get-Content $hashFile -Raw).Trim(); $actual=(Get-FileHash -Algorithm 
 if ($actual -ne $expected) { throw "Image archive checksum mismatch. Stop." }
 docker image load -i $imageTar
 if ($LASTEXITCODE -ne 0) { throw "Docker image load failed." }
-$compose=Join-Path $root "docker-compose.production.yml"
+$compose=Join-Path $root "docker-compose.offline.yml"
 docker compose --env-file $envFile -f $compose up -d db
 if ($LASTEXITCODE -ne 0) { throw "Database startup failed." }
 docker compose --env-file $envFile -f $compose run --rm api python manage.py migrate --noinput
@@ -19,5 +19,5 @@ if ($LASTEXITCODE -ne 0) { throw "Static collection failed." }
 docker compose --env-file $envFile -f $compose up -d
 if ($LASTEXITCODE -ne 0) { throw "Application startup failed." }
 Write-Host "Create first administrator:"
-Write-Host "docker compose --env-file .env -f docker-compose.production.yml exec api python manage.py createsuperuser"
-Write-Host "This is a pilot candidate only; complete the branch acceptance checklist before live use."
+Write-Host "docker compose --env-file .env -f docker-compose.offline.yml exec api python manage.py createsuperuser"
+Write-Host "Complete branch acceptance and finance sign-off before real member data or transactions."
