@@ -345,6 +345,7 @@ class LoanAdvanceReceiptViewSet(viewsets.ReadOnlyModelViewSet):
             raise ValidationError({'receipt_no':'This receipt number has already been used.'})
         if data['payment_channel'] == 'cash':
             ensure_collection_sheet_open(request.user, loan.application.member.samity, data['received_on'])
+        data.pop('loan', None)
         receipt = LoanAdvanceReceipt.objects.create(**data, loan=loan, received_by=request.user)
         channel_account = {'cash':'cash_account','bank':'bank_account','bkash':'mobile_money_account','nagad':'mobile_money_account','other':'other_receipts_account'}[receipt.payment_channel]
         post_operational_journal(
