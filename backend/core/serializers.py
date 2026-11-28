@@ -70,6 +70,8 @@ class LoanApplicationSerializer(serializers.ModelSerializer):
         periods = attrs.get('requested_periods', getattr(self.instance, 'requested_periods', None))
         if member and member.status != 'active':
             raise serializers.ValidationError('Only active members can apply for a loan.')
+        if member and member.approval_status != 'approved':
+            raise serializers.ValidationError('Member registration must be approved before applying for a loan.')
         allowed = staff_branch(self.context['request'].user)
         if member and (allowed is False or (allowed is not None and member.branch_id != allowed)):
             raise serializers.ValidationError('You cannot create a loan application for another branch member.')
@@ -123,6 +125,8 @@ class SavingsTransactionSerializer(serializers.ModelSerializer):
 
 class SavingsAccountSerializer(serializers.ModelSerializer):
     def validate_member(self, value):
+        if value.approval_status != 'approved':
+            raise serializers.ValidationError('Member registration must be approved before opening a savings account.')
         allowed = staff_branch(self.context['request'].user)
         if allowed is False or (allowed is not None and value.branch_id != allowed):
             raise serializers.ValidationError('You cannot open or move a savings account for another branch member.')
@@ -559,3 +563,11 @@ class MemberPassbookSerializer(serializers.ModelSerializer):
         if stock and stock.available_quantity <= 0 and not self.instance:
             raise serializers.ValidationError({'stock': 'No passbooks remain in this stock batch.'})
         return attrs
+
+
+class OnlyMemberInfoSerializer(serializers.ModelSerializer):
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    samity_name = serializers.CharField(source='samity.name', read_only=True)
+    class Meta:
+        model = Member
+        fields = ['id', 'member_no', 'full_name', 'phone', 'gender', 'branch', 'branch_name', 'samity', 'samity_name', 'status', 'approval_status']
