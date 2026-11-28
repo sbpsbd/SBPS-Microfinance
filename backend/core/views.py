@@ -241,7 +241,10 @@ class ChartOfAccountViewSet(viewsets.ModelViewSet):
     filterset_fields = ['account_type','is_active','is_control_account']
 
 class JournalEntryViewSet(viewsets.ModelViewSet):
-    queryset = JournalEntry.objects.prefetch_related('lines__account').select_related('created_by','posted_by').order_by('-entry_date','-created_at')
+    queryset = JournalEntry.objects.prefetch_related('lines__account').select_related('created_by','posted_by','branch').order_by('-entry_date','-created_at')
+
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='branch')
     serializer_class = JournalEntrySerializer
     permission_classes = [SBPSPermission]
     filterset_fields = ['status','entry_date']
@@ -281,15 +284,38 @@ def report_dates(request):
         raise ValidationError({'date_range':'Provide valid date_from and date_to (YYYY-MM-DD), with date_from not after date_to.'})
     return date_from, date_to
 
-def posted_lines(date_from, date_to):
-    return JournalLine.objects.filter(entry__status='posted',entry__entry_date__gte=date_from,entry__entry_date__lte=date_to).select_related('entry','account')
+def report_branch_id(request):
+    user = request.user
+    if user.is_superuser:
+        requested = request.query_params.get('branch_id')
+        return requested or None
+    profile = getattr(user, 'staffprofile', None)
+    if not profile or not profile.is_active:
+        raise ValidationError({'branch_id': 'An active staff profile is required.'})
+    if profile.branch_id:
+        requested = request.query_params.get('branch_id')
+        if requested and str(profile.branch_id) != str(requested):
+            raise ValidationError({'branch_id': 'You can only report on your assigned branch.'})
+        return profile.branch_id
+    requested = request.query_params.get('branch_id')
+    if requested:
+        return requested
+    return None
+
+def posted_lines(date_from, date_to, branch_id=None):
+    qs = JournalLine.objects.filter(entry__status='posted',entry__entry_date__gte=date_from,entry__entry_date__lte=date_to)
+    if branch_id is not None:
+        qs = qs.filter(entry__branch_id=branch_id)
+    return qs.select_related('entry','account')
 
 class TrialBalanceReportView(APIView):
     permission_classes = [SBPSPermission]
     def get(self, request):
         date_from,date_to=report_dates(request)
+        branch_id=report_branch_id(request)
         accounts=ChartOfAccount.objects.filter(is_active=True).order_by('code')
         cumulative_lines=JournalLine.objects.filter(entry__status='posted',entry__entry_date__lte=date_to)
+        if branch_id is not None: cumulative_lines=cumulative_lines.filter(entry__branch_id=branch_id)
         rows=[]
         total_debit=Decimal('0.00'); total_credit=Decimal('0.00')
         for account in accounts:
@@ -298,28 +324,31 @@ class TrialBalanceReportView(APIView):
             balance=debit-credit
             rows.append({'code':account.code,'account':account.name,'type':account.account_type,'debit_balance':max(balance,Decimal('0.00')),'credit_balance':max(-balance,Decimal('0.00'))})
             total_debit += max(balance,Decimal('0.00')); total_credit += max(-balance,Decimal('0.00'))
-        return Response({'basis':'cumulative_posted_journal_entries_through_date_to','as_of':date_to,'accounts':rows,'total_debit':total_debit,'total_credit':total_credit,'balanced':total_debit==total_credit})
+        return Response({'basis':'cumulative_posted_journal_entries_through_date_to','branch_id':branch_id,'as_of':date_to,'accounts':rows,'total_debit':total_debit,'total_credit':total_credit,'balanced':total_debit==total_credit})
 
 class IncomeExpenditureReportView(APIView):
     permission_classes = [SBPSPermission]
     def get(self,request):
         date_from,date_to=report_dates(request)
+        branch_id=report_branch_id(request)
         rows=[]
         income=Decimal('0.00'); expense=Decimal('0.00')
         for account in ChartOfAccount.objects.filter(is_active=True,account_type__in=['income','expense']).order_by('code'):
-            totals=posted_lines(date_from,date_to).filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
+            totals=posted_lines(date_from,date_to,branch_id).filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
             amount=(totals['credit'] or Decimal('0.00'))-(totals['debit'] or Decimal('0.00')) if account.account_type=='income' else (totals['debit'] or Decimal('0.00'))-(totals['credit'] or Decimal('0.00'))
             if account.account_type=='income': income += amount
             else: expense += amount
             rows.append({'code':account.code,'account':account.name,'type':account.account_type,'amount':amount})
-        return Response({'basis':'posted_journal_entries_only','date_from':date_from,'date_to':date_to,'accounts':rows,'total_income':income,'total_expenditure':expense,'surplus_or_deficit':income-expense})
+        return Response({'basis':'posted_journal_entries_only','branch_id':branch_id,'date_from':date_from,'date_to':date_to,'accounts':rows,'total_income':income,'total_expenditure':expense,'surplus_or_deficit':income-expense})
 
 class BalanceSheetReportView(APIView):
     permission_classes = [SBPSPermission]
     def get(self,request):
         date_from,date_to=report_dates(request)
+        branch_id=report_branch_id(request)
         rows=[]; assets=Decimal('0.00'); liabilities=Decimal('0.00'); equity=Decimal('0.00'); income=Decimal('0.00'); expense=Decimal('0.00')
         cumulative_lines=JournalLine.objects.filter(entry__status='posted',entry__entry_date__lte=date_to)
+        if branch_id is not None: cumulative_lines=cumulative_lines.filter(entry__branch_id=branch_id)
         for account in ChartOfAccount.objects.filter(is_active=True).order_by('code'):
             totals=cumulative_lines.filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
             debit=totals['debit'] or Decimal('0.00'); credit=totals['credit'] or Decimal('0.00')
@@ -330,22 +359,23 @@ class BalanceSheetReportView(APIView):
             else: balance=debit-credit; expense += balance
             rows.append({'code':account.code,'account':account.name,'type':account.account_type,'balance':balance})
         current_surplus=income-expense
-        return Response({'basis':'cumulative_posted_journal_entries_through_as_of_date','as_of':date_to,'accounts':rows,'total_assets':assets,'total_liabilities':liabilities,'total_equity':equity,'current_period_surplus':current_surplus,'total_liabilities_and_equity':liabilities+equity+current_surplus,'balanced':assets==liabilities+equity+current_surplus})
+        return Response({'basis':'cumulative_posted_journal_entries_through_as_of_date','branch_id':branch_id,'as_of':date_to,'accounts':rows,'total_assets':assets,'total_liabilities':liabilities,'total_equity':equity,'current_period_surplus':current_surplus,'total_liabilities_and_equity':liabilities+equity+current_surplus,'balanced':assets==liabilities+equity+current_surplus})
 
 class AccountLedgerReportView(APIView):
     permission_classes = [SBPSPermission]
     def get(self,request):
         date_from,date_to=report_dates(request)
+        branch_id=report_branch_id(request)
         account_id=request.query_params.get('account_id')
         if not account_id: raise ValidationError({'account_id':'This query parameter is required.'})
         try: account=ChartOfAccount.objects.get(pk=account_id)
         except (ChartOfAccount.DoesNotExist,ValueError): raise ValidationError({'account_id':'Unknown chart-of-account ID.'})
-        lines=posted_lines(date_from,date_to).filter(account=account).order_by('entry__entry_date','entry_id','id')
+        lines=posted_lines(date_from,date_to,branch_id).filter(account=account).order_by('entry__entry_date','entry_id','id')
         running=Decimal('0.00'); rows=[]
         for line in lines:
             running += line.debit-line.credit
             rows.append({'date':line.entry.entry_date,'voucher_no':line.entry.voucher_no,'narration':line.entry.narration,'description':line.description,'debit':line.debit,'credit':line.credit,'running_debit_less_credit':running})
-        return Response({'basis':'posted_journal_entries_only','account':{'id':account.id,'code':account.code,'name':account.name,'type':account.account_type},'date_from':date_from,'date_to':date_to,'entries':rows,'period_debit':sum((x['debit'] for x in rows),Decimal('0.00')),'period_credit':sum((x['credit'] for x in rows),Decimal('0.00')),'closing_debit_less_credit':running})
+        return Response({'basis':'posted_journal_entries_only','branch_id':branch_id,'account':{'id':account.id,'code':account.code,'name':account.name,'type':account.account_type},'date_from':date_from,'date_to':date_to,'entries':rows,'period_debit':sum((x['debit'] for x in rows),Decimal('0.00')),'period_credit':sum((x['credit'] for x in rows),Decimal('0.00')),'closing_debit_less_credit':running})
 
 class CashbookReportView(AccountLedgerReportView):
     """Cashbook view for a selected cash/bank ledger account; account classification is configured in the COA."""
@@ -368,9 +398,10 @@ class ApprovalQueueView(APIView):
         loans = LoanApplication.objects.filter(status='submitted').select_related('member', 'product', 'applied_by').order_by('created_at')
         if branch_id:
             loans = loans.filter(member__branch_id=branch_id)
-        journals = JournalEntry.objects.none() if branch_id else JournalEntry.objects.filter(status='draft').select_related('created_by').prefetch_related('lines__account').order_by('entry_date', 'created_at')
+        journals = JournalEntry.objects.filter(status='draft').select_related('created_by','branch').prefetch_related('lines__account').order_by('entry_date', 'created_at')
+        if branch_id: journals = journals.filter(branch_id=branch_id)
         return Response({
             'loan_applications': LoanApplicationSerializer(loans, many=True, context={'request': request}).data,
             'journal_entries': JournalEntrySerializer(journals, many=True, context={'request': request}).data,
-            'note': 'Journal entries have no branch field yet; branch-assigned staff receive no journal queue entries.'
+            'note': 'Journal approval queue is filtered to the staff member’s assigned branch.'
         })
