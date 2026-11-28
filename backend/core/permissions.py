@@ -1,16 +1,33 @@
 from rest_framework.permissions import BasePermission, SAFE_METHODS
 
-ROLE_ACTIONS = {
-    'admin': {'*'},
-    'manager': {'*'},
-    'accountant': {'read', 'create', 'update', 'journal_post', 'report', 'loan_disburse'},
-    'field_officer': {'read', 'create', 'update', 'loan_create', 'loan_collect', 'savings_transact'},
-    'cashier': {'read', 'create', 'loan_collect', 'savings_transact'},
-    'auditor': {'read', 'report', 'audit_read'},
+# Explicit resource/action policy. Keep sensitive configuration and ledger writes
+# out of field and cashier roles even when they have general create permissions.
+RESOURCE_ROLES = {
+    'Branch': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}},
+    'Samity': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
+               'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}},
+    'Member': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
+               'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}},
+    'LoanProduct': {'read': {'admin', 'manager', 'accountant', 'auditor'},
+                    'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
+    'LoanApplication': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'},
+                        'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager'}},
+    'LoanAccount': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
+                    'collect': {'admin', 'manager', 'field_officer', 'cashier'}},
+    'SavingsProduct': {'read': {'admin', 'manager', 'accountant', 'auditor'},
+                       'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
+    'SavingsAccount': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
+                       'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager'},
+                       'transact': {'admin', 'manager', 'field_officer', 'cashier'}},
+    'ChartOfAccount': {'read': {'admin', 'manager', 'accountant', 'auditor'},
+                       'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
+    'JournalEntry': {'read': {'admin', 'manager', 'accountant', 'auditor'},
+                     'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'},
+                     'post': {'admin', 'manager', 'accountant'}},
 }
 
 class SBPSPermission(BasePermission):
-    """Require an active SBPS staff profile and enforce role/action permissions."""
+    """Require an active SBPS staff profile and apply resource-specific role rules."""
     def has_permission(self, request, view):
         user = request.user
         if not user or not user.is_authenticated:
@@ -22,35 +39,28 @@ class SBPSPermission(BasePermission):
             return False
         role = profile.role
         action = getattr(view, 'action', None)
+        model = getattr(getattr(view, 'queryset', None), 'model', None)
+        resource = model.__name__ if model else None
+
         if request.method in SAFE_METHODS:
             required = 'read'
-        elif action in ('approve', 'reject', 'post'):
-            required = 'journal_post' if action == 'post' else 'loan_approve'
-        elif action == 'disburse':
-            required = 'loan_disburse'
-        elif action == 'collect':
-            required = 'loan_collect'
-        elif action == 'transact':
-            required = 'savings_transact'
-        elif action in ('list', 'retrieve'):
-            required = 'read'
-        elif action == 'create':
-            required = 'create'
-        elif action in ('update', 'partial_update'):
-            required = 'update'
-        elif action == 'destroy':
-            required = 'delete'
+        elif action in ('approve', 'reject'):
+            required = 'approve'
+        elif action in ('disburse', 'collect', 'transact', 'post'):
+            required = action
+        elif action in ('create', 'update', 'partial_update', 'destroy'):
+            required = 'update' if action in ('update', 'partial_update') else action
         else:
             required = 'read'
-        allowed = ROLE_ACTIONS.get(role, set())
-        if '*' in allowed or required in allowed:
-            return True
-        # Managers and administrators may approve loans; field staff may submit them.
-        if required == 'loan_approve' and role in ('admin', 'manager'):
-            return True
-        if required == 'loan_create' and role in ('field_officer', 'manager', 'admin'):
-            return True
-        return False
+
+        if resource:
+            allowed = RESOURCE_ROLES.get(resource, {})
+            return role in allowed.get(required, set())
+
+        # Financial report APIViews have no model queryset.
+        if view.__class__.__name__.endswith('ReportView'):
+            return role in {'admin', 'manager', 'accountant', 'auditor'} if required == 'read' else False
+        return required == 'read' and role in {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}
 
 
 def staff_branch(user):
