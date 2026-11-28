@@ -281,15 +281,16 @@ class TrialBalanceReportView(APIView):
     def get(self, request):
         date_from,date_to=report_dates(request)
         accounts=ChartOfAccount.objects.filter(is_active=True).order_by('code')
+        cumulative_lines=JournalLine.objects.filter(entry__status='posted',entry__entry_date__lte=date_to)
         rows=[]
         total_debit=Decimal('0.00'); total_credit=Decimal('0.00')
         for account in accounts:
-            totals=posted_lines(date_from,date_to).filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
+            totals=cumulative_lines.filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
             debit=totals['debit'] or Decimal('0.00'); credit=totals['credit'] or Decimal('0.00')
             balance=debit-credit
             rows.append({'code':account.code,'account':account.name,'type':account.account_type,'debit_balance':max(balance,Decimal('0.00')),'credit_balance':max(-balance,Decimal('0.00'))})
             total_debit += max(balance,Decimal('0.00')); total_credit += max(-balance,Decimal('0.00'))
-        return Response({'basis':'posted_journal_entries_only','date_from':date_from,'date_to':date_to,'accounts':rows,'total_debit':total_debit,'total_credit':total_credit,'balanced':total_debit==total_credit})
+        return Response({'basis':'cumulative_posted_journal_entries_through_date_to','as_of':date_to,'accounts':rows,'total_debit':total_debit,'total_credit':total_credit,'balanced':total_debit==total_credit})
 
 class IncomeExpenditureReportView(APIView):
     permission_classes = [IsAuthenticated]
@@ -310,8 +311,9 @@ class BalanceSheetReportView(APIView):
     def get(self,request):
         date_from,date_to=report_dates(request)
         rows=[]; assets=Decimal('0.00'); liabilities=Decimal('0.00'); equity=Decimal('0.00'); income=Decimal('0.00'); expense=Decimal('0.00')
+        cumulative_lines=JournalLine.objects.filter(entry__status='posted',entry__entry_date__lte=date_to)
         for account in ChartOfAccount.objects.filter(is_active=True).order_by('code'):
-            totals=posted_lines(date_from,date_to).filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
+            totals=cumulative_lines.filter(account=account).aggregate(debit=Sum('debit'),credit=Sum('credit'))
             debit=totals['debit'] or Decimal('0.00'); credit=totals['credit'] or Decimal('0.00')
             if account.account_type=='asset': balance=debit-credit; assets += balance
             elif account.account_type=='liability': balance=credit-debit; liabilities += balance
@@ -320,7 +322,7 @@ class BalanceSheetReportView(APIView):
             else: balance=debit-credit; expense += balance
             rows.append({'code':account.code,'account':account.name,'type':account.account_type,'balance':balance})
         current_surplus=income-expense
-        return Response({'basis':'posted_journal_entries_only','as_of':date_to,'accounts':rows,'total_assets':assets,'total_liabilities':liabilities,'total_equity':equity,'current_period_surplus':current_surplus,'total_liabilities_and_equity':liabilities+equity+current_surplus,'balanced':assets==liabilities+equity+current_surplus})
+        return Response({'basis':'cumulative_posted_journal_entries_through_as_of_date','as_of':date_to,'accounts':rows,'total_assets':assets,'total_liabilities':liabilities,'total_equity':equity,'current_period_surplus':current_surplus,'total_liabilities_and_equity':liabilities+equity+current_surplus,'balanced':assets==liabilities+equity+current_surplus})
 
 class AccountLedgerReportView(APIView):
     permission_classes = [IsAuthenticated]
