@@ -31,3 +31,23 @@ Create the first administrator with `docker compose -f docker-compose.production
 - Obtain SBPS management/accountant sign-off and validate applicable MRA/PKSF reporting requirements.
 
 **Important limitations:** The current web client is a preliminary operational UI, the Android client is a starter, and some configuration/approval rules and report extracts remain incomplete or require validation. This repository has not undergone an independent penetration test or live operational acceptance test. Do not process live deposits, disbursements or personal identity documents until all gates are passed.
+
+## Database backup and restore (PowerShell / Windows)
+
+Run from the repository root with the production Compose stack available:
+
+```powershell
+.\\deployment\\backup.ps1
+```
+
+The script creates a PostgreSQL custom-format dump under `backups/` and a SHA-256 sidecar file. Store backups encrypted and off-site with access limited to authorized administrators; the dump contains confidential member and financial data.
+
+To restore, first stop API writes and confirm that the backup has been tested:
+
+```powershell
+docker compose -f docker-compose.production.yml stop api
+.\\deployment\\restore.ps1 -BackupFile .\\backups\\sbps-microfinance-YYYYMMDD-HHMMSS.dump
+docker compose -f docker-compose.production.yml start api
+```
+
+The restore script verifies the SHA-256 sidecar when present and requires typing `RESTORE`. It is destructive. Test restore on an isolated staging database first, then reconcile member balances, loan balances, savings balances, cash/bank totals and trial balance before reopening service. These scripts do not encrypt backups or upload them off-site; configure that separately.
