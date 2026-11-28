@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation
+from .permissions import SBPSPermission, scope_queryset\nfrom .audit import record_audit\nfrom .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation
 from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer
 
 CENT = Decimal('0.01')
@@ -63,17 +63,20 @@ class HealthView(APIView):
 
 class BranchViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Branch.objects.filter(is_active=True).order_by('name')
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
     serializer_class = BranchSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
 
 class SamityViewSet(viewsets.ModelViewSet):
     queryset = Samity.objects.select_related('branch').order_by('name')
     serializer_class = SamitySerializer
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
     permission_classes = [IsAuthenticated]
 
 class MemberViewSet(viewsets.ModelViewSet):
     queryset = Member.objects.select_related('branch', 'samity').order_by('member_no')
     serializer_class = MemberSerializer
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
     permission_classes = [IsAuthenticated]
     search_fields = ['member_no', 'full_name', 'phone']
     filterset_fields = ['branch', 'samity', 'status', 'gender']
@@ -88,6 +91,7 @@ class LoanProductViewSet(viewsets.ModelViewSet):
 class LoanApplicationViewSet(viewsets.ModelViewSet):
     queryset = LoanApplication.objects.select_related('member','product').order_by('-created_at')
     serializer_class = LoanApplicationSerializer
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'member__branch_id')
     permission_classes = [IsAuthenticated]
     filterset_fields = ['status','member','product']
     search_fields = ['member__member_no','member__full_name']
@@ -100,7 +104,7 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
             raise ValidationError('The applicant who created this application cannot approve it.')
         if application.status != 'submitted':
             raise ValidationError('Only submitted applications can be approved.')
-        application.status = 'approved'
+        application.status = 'approved'\n        record_audit(request.user, 'loan_application.approved', application, {'review_note': application.review_note})
         application.reviewed_by = request.user
         application.reviewed_at = timezone.now()
         application.review_note = str(request.data.get('note',''))[:2000]
@@ -117,7 +121,7 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
             raise ValidationError('Only submitted applications can be rejected.')
         note = str(request.data.get('note','')).strip()
         if not note: raise ValidationError({'note':'A rejection reason is required.'})
-        application.status = 'rejected'
+        application.status = 'rejected'\n        record_audit(request.user, 'loan_application.rejected', application, {'review_note': note[:2000]})
         application.reviewed_by = request.user
         application.reviewed_at = timezone.now()
         application.review_note = note[:2000]
@@ -137,13 +141,14 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
         total_interest = make_schedule(account, application.product, application.requested_periods, disbursed_on)
         account.total_interest = total_interest
         account.save(update_fields=['total_interest'])
-        application.status = 'disbursed'
+        application.status = 'disbursed'\n        record_audit(request.user, 'loan.disbursed', account, {'account_no': account.account_no, 'principal_amount': str(account.principal_amount)})
         application.save(update_fields=['status'])
         return Response(LoanAccountSerializer(account).data, status=status.HTTP_201_CREATED)
 
 class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = LoanAccount.objects.select_related('application__member','application__product').prefetch_related('installments').order_by('-created_at')
     serializer_class = LoanAccountSerializer
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'application__member__branch_id')
     permission_classes = [IsAuthenticated]
     search_fields = ['account_no','application__member__member_no','application__member__full_name']
     filterset_fields = ['status','application__member','application__member__branch']
@@ -177,7 +182,7 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
         if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
             loan.status = 'closed'
             loan.save(update_fields=['status'])
-        return Response({'receipt_no':repayment.receipt_no,'loan_account':loan.account_no,'amount':repayment.amount,'received_on':repayment.received_on,'allocations':[{'installment':a.installment.number,'principal':a.principal_amount,'interest':a.interest_amount} for a in repayment.allocations.select_related('installment')]},status=status.HTTP_201_CREATED)
+        record_audit(request.user, 'loan.repayment_collected', repayment, {'amount': str(repayment.amount), 'loan_account': loan.account_no})\n        return Response({'receipt_no':repayment.receipt_no,'loan_account':loan.account_no,'amount':repayment.amount,'received_on':repayment.received_on,'allocations':[{'installment':a.installment.number,'principal':a.principal_amount,'interest':a.interest_amount} for a in repayment.allocations.select_related('installment')]},status=status.HTTP_201_CREATED)
 
 
 from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry
@@ -193,6 +198,7 @@ class SavingsProductViewSet(viewsets.ModelViewSet):
 class SavingsAccountViewSet(viewsets.ModelViewSet):
     queryset = SavingsAccount.objects.select_related('member','product').prefetch_related('transactions').order_by('account_no')
     serializer_class = SavingsAccountSerializer
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'member__branch_id')
     permission_classes = [IsAuthenticated]
     search_fields = ['account_no','member__member_no','member__full_name']
     filterset_fields = ['status','member','product']
@@ -222,7 +228,7 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
                 raise ValidationError({'amount':f'Insufficient savings balance. Available: {account.balance}.'})
             if account.balance - data['amount'] < account.product.minimum_balance:
                 raise ValidationError({'amount':f'Withdrawal would breach the minimum balance of {account.product.minimum_balance}.'})
-        txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)
+        txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)\n        record_audit(request.user, 'savings.transaction_created', txn, {'transaction_type': txn.transaction_type, 'amount': str(txn.amount)})
         return Response({'transaction_no':txn.transaction_no,'account_no':account.account_no,'transaction_type':txn.transaction_type,'amount':txn.amount,'balance':account.balance,'transaction_date':txn.transaction_date},status=status.HTTP_201_CREATED)
 
 class ChartOfAccountViewSet(viewsets.ModelViewSet):
@@ -254,10 +260,10 @@ class JournalEntryViewSet(viewsets.ModelViewSet):
             raise ValidationError({'totals':f'Journal is not balanced. Debit {debit_total}; credit {credit_total}.'})
         if any(not line.account.is_active for line in lines):
             raise ValidationError('Inactive chart-of-account codes cannot be posted.')
-        entry.status = 'posted'
+        if entry.created_by_id == request.user.id:\n            raise ValidationError('Maker-checker rule: the journal creator cannot post their own entry.')\n        entry.status = 'posted'
         entry.posted_by = request.user
         entry.posted_at = timezone.now()
-        entry.save(update_fields=['status','posted_by','posted_at'])
+        entry.save(update_fields=['status','posted_by','posted_at'])\n        record_audit(request.user, 'journal_entry.posted', entry, {'voucher_no': entry.voucher_no})
         return Response(self.get_serializer(entry).data)
 
 
