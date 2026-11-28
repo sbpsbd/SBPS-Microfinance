@@ -9,7 +9,9 @@ from rest_framework.views import APIView
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from .permissions import SBPSPermission, scope_queryset\nfrom .audit import record_audit\nfrom .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation
+from .permissions import SBPSPermission, scope_queryset
+from .audit import record_audit
+from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation
 from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer
 
 CENT = Decimal('0.01')
@@ -77,14 +79,14 @@ class MemberViewSet(viewsets.ModelViewSet):
     queryset = Member.objects.select_related('branch', 'samity').order_by('member_no')
     serializer_class = MemberSerializer
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     search_fields = ['member_no', 'full_name', 'phone']
     filterset_fields = ['branch', 'samity', 'status', 'gender']
 
 class LoanProductViewSet(viewsets.ModelViewSet):
     queryset = LoanProduct.objects.order_by('name')
     serializer_class = LoanProductSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     filterset_fields = ['is_active','frequency','interest_method']
     search_fields = ['code','name']
 
@@ -92,7 +94,7 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
     queryset = LoanApplication.objects.select_related('member','product').order_by('-created_at')
     serializer_class = LoanApplicationSerializer
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'member__branch_id')
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     filterset_fields = ['status','member','product']
     search_fields = ['member__member_no','member__full_name']
 
@@ -149,7 +151,7 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = LoanAccount.objects.select_related('application__member','application__product').prefetch_related('installments').order_by('-created_at')
     serializer_class = LoanAccountSerializer
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'application__member__branch_id')
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     search_fields = ['account_no','application__member__member_no','application__member__full_name']
     filterset_fields = ['status','application__member','application__member__branch']
 
@@ -191,7 +193,7 @@ from .serializers import SavingsProductSerializer, SavingsAccountSerializer, Sav
 class SavingsProductViewSet(viewsets.ModelViewSet):
     queryset = SavingsProduct.objects.order_by('name')
     serializer_class = SavingsProductSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     search_fields = ['code','name']
     filterset_fields = ['is_active','is_withdrawable']
 
@@ -199,7 +201,7 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
     queryset = SavingsAccount.objects.select_related('member','product').prefetch_related('transactions').order_by('account_no')
     serializer_class = SavingsAccountSerializer
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'member__branch_id')
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     search_fields = ['account_no','member__member_no','member__full_name']
     filterset_fields = ['status','member','product']
 
@@ -234,14 +236,14 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
 class ChartOfAccountViewSet(viewsets.ModelViewSet):
     queryset = ChartOfAccount.objects.select_related('parent').order_by('code')
     serializer_class = ChartOfAccountSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     search_fields = ['code','name']
     filterset_fields = ['account_type','is_active','is_control_account']
 
 class JournalEntryViewSet(viewsets.ModelViewSet):
     queryset = JournalEntry.objects.prefetch_related('lines__account').select_related('created_by','posted_by').order_by('-entry_date','-created_at')
     serializer_class = JournalEntrySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     filterset_fields = ['status','entry_date']
     search_fields = ['voucher_no','narration']
 
@@ -283,7 +285,7 @@ def posted_lines(date_from, date_to):
     return JournalLine.objects.filter(entry__status='posted',entry__entry_date__gte=date_from,entry__entry_date__lte=date_to).select_related('entry','account')
 
 class TrialBalanceReportView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     def get(self, request):
         date_from,date_to=report_dates(request)
         accounts=ChartOfAccount.objects.filter(is_active=True).order_by('code')
@@ -299,7 +301,7 @@ class TrialBalanceReportView(APIView):
         return Response({'basis':'cumulative_posted_journal_entries_through_date_to','as_of':date_to,'accounts':rows,'total_debit':total_debit,'total_credit':total_credit,'balanced':total_debit==total_credit})
 
 class IncomeExpenditureReportView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     def get(self,request):
         date_from,date_to=report_dates(request)
         rows=[]
@@ -313,7 +315,7 @@ class IncomeExpenditureReportView(APIView):
         return Response({'basis':'posted_journal_entries_only','date_from':date_from,'date_to':date_to,'accounts':rows,'total_income':income,'total_expenditure':expense,'surplus_or_deficit':income-expense})
 
 class BalanceSheetReportView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     def get(self,request):
         date_from,date_to=report_dates(request)
         rows=[]; assets=Decimal('0.00'); liabilities=Decimal('0.00'); equity=Decimal('0.00'); income=Decimal('0.00'); expense=Decimal('0.00')
@@ -331,7 +333,7 @@ class BalanceSheetReportView(APIView):
         return Response({'basis':'cumulative_posted_journal_entries_through_as_of_date','as_of':date_to,'accounts':rows,'total_assets':assets,'total_liabilities':liabilities,'total_equity':equity,'current_period_surplus':current_surplus,'total_liabilities_and_equity':liabilities+equity+current_surplus,'balanced':assets==liabilities+equity+current_surplus})
 
 class AccountLedgerReportView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
     def get(self,request):
         date_from,date_to=report_dates(request)
         account_id=request.query_params.get('account_id')
