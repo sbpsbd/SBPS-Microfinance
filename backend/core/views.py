@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal, RecoveryFollowUp, LoanRescheduleRequest
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer, RecoveryFollowUpSerializer, LoanRescheduleCreateSerializer, LoanRescheduleRequestSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -2524,3 +2524,112 @@ class MemberOpeningBalanceBatchViewSet(viewsets.ModelViewSet):
         batch.save(update_fields=['status', 'reconciled_by', 'reconciled_at', 'reconciliation'])
         record_audit(request.user, 'member_opening_balance.reconciled', batch, result)
         return Response(self.get_serializer(batch).data)
+
+
+
+class RecoveryFollowUpViewSet(viewsets.ModelViewSet):
+    queryset = RecoveryFollowUp.objects.select_related('loan__application__member','officer').all()
+    serializer_class = RecoveryFollowUpSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get','post','put','patch','head','options']
+    filterset_fields = ['loan','follow_up_date','method','outcome','officer']
+    search_fields = ['loan__account_no','loan__application__member__member_no','loan__application__member__full_name','notes']
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='loan__application__member__branch_id')
+    def perform_create(self, serializer):
+        item = serializer.save(officer=self.request.user)
+        record_audit(self.request.user, 'loan.recovery_followup_recorded', item, {'loan':item.loan.account_no,'outcome':item.outcome,'follow_up_date':item.follow_up_date.isoformat()})
+    def perform_update(self, serializer):
+        item = serializer.save()
+        record_audit(self.request.user, 'loan.recovery_followup_updated', item, {'loan':item.loan.account_no,'outcome':item.outcome})
+
+
+class LoanRescheduleRequestViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = LoanRescheduleRequest.objects.select_related('loan__application__member','requested_by','approved_by','rejected_by').all()
+    serializer_class = LoanRescheduleRequestSerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['loan','status','effective_on']
+    search_fields = ['reference','loan__account_no','loan__application__member__member_no']
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='loan__application__member__branch_id')
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        form = LoanRescheduleCreateSerializer(data=request.data, context={'request':request})
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        loan = LoanAccount.objects.select_for_update().select_related('application__member').get(pk=data['loan'].pk)
+        if LoanRescheduleRequest.objects.filter(reference=data['reference']).exists():
+            raise ValidationError({'reference':'This reschedule reference is already used.'})
+        if LoanRescheduleRequest.objects.filter(loan=loan,status='pending').exists():
+            raise ValidationError({'loan':'Resolve the existing pending reschedule request first.'})
+        installments = list(Installment.objects.select_for_update().filter(loan=loan).exclude(status='paid').order_by('due_date','number'))
+        proposed = data['proposed_schedule']
+        if len(proposed) != len(installments) or {row['installment_id'] for row in proposed} != {row.pk for row in installments}:
+            raise ValidationError({'proposed_schedule':'Include every unpaid installment exactly once; paid installments cannot be rescheduled.'})
+        principal_total = sum((row.principal_due-row.principal_paid for row in installments), Decimal('0.00'))
+        interest_total = sum((row.interest_due-row.interest_paid for row in installments), Decimal('0.00'))
+        if sum((row['remaining_principal'] for row in proposed), Decimal('0.00')) != principal_total:
+            raise ValidationError({'proposed_schedule':'Rescheduling must preserve the total outstanding principal.'})
+        if sum((row['remaining_interest'] for row in proposed), Decimal('0.00')) != interest_total:
+            raise ValidationError({'proposed_schedule':'Rescheduling must preserve the total outstanding interest; use a separately approved rebate for concessions.'})
+        by_id = {row.pk:row for row in installments}
+        previous = []
+        normalized = []
+        for item in proposed:
+            current = by_id[item['installment_id']]
+            previous.append({'installment_id':current.pk,'due_date':current.due_date.isoformat(),'principal_due':str(current.principal_due),'interest_due':str(current.interest_due),'principal_paid':str(current.principal_paid),'interest_paid':str(current.interest_paid)})
+            normalized.append({'installment_id':current.pk,'due_date':item['due_date'].isoformat(),'remaining_principal':str(item['remaining_principal']),'remaining_interest':str(item['remaining_interest'])})
+        reschedule = LoanRescheduleRequest.objects.create(
+            loan=loan, reference=data['reference'], reason=data['reason'], effective_on=data['effective_on'],
+            previous_schedule=previous, proposed_schedule=normalized, requested_by=request.user,
+        )
+        record_audit(request.user,'loan.reschedule_requested',reschedule,{'reference':reschedule.reference,'installments':len(normalized),'reason':reschedule.reason})
+        return Response(self.get_serializer(reschedule).data,status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def approve(self, request, pk=None):
+        reschedule = LoanRescheduleRequest.objects.select_for_update().select_related('loan__application__member').get(pk=self.get_object().pk)
+        if reschedule.status != 'pending':
+            raise ValidationError('Only pending reschedule requests can be approved.')
+        if reschedule.requested_by_id == request.user.id:
+            raise ValidationError('The requester cannot approve their own reschedule.')
+        loan = LoanAccount.objects.select_for_update().get(pk=reschedule.loan_id)
+        if loan.status != 'active':
+            raise ValidationError('Only active loans can be rescheduled.')
+        installments = {row.pk:row for row in Installment.objects.select_for_update().filter(loan=loan).exclude(status='paid')}
+        if set(installments) != {row['installment_id'] for row in reschedule.previous_schedule}:
+            raise ValidationError('The unpaid installment set changed after the request; submit a new reschedule.')
+        for before in reschedule.previous_schedule:
+            row = installments[before['installment_id']]
+            current = {'due_date':row.due_date.isoformat(),'principal_due':str(row.principal_due),'interest_due':str(row.interest_due),'principal_paid':str(row.principal_paid),'interest_paid':str(row.interest_paid)}
+            if current != {key:before[key] for key in current}:
+                raise ValidationError('The loan schedule or collections changed after this request; submit a new reschedule.')
+        for proposed in reschedule.proposed_schedule:
+            row = installments[proposed['installment_id']]
+            row.due_date = date.fromisoformat(proposed['due_date'])
+            row.principal_due = row.principal_paid + Decimal(proposed['remaining_principal'])
+            row.interest_due = row.interest_paid + Decimal(proposed['remaining_interest'])
+            row.status = 'partial' if row.principal_paid or row.interest_paid else 'pending'
+            row.save(update_fields=['due_date','principal_due','interest_due','status'])
+        reschedule.status='approved'; reschedule.approved_by=request.user; reschedule.approved_at=timezone.now()
+        reschedule.save(update_fields=['status','approved_by','approved_at'])
+        record_audit(request.user,'loan.reschedule_approved',reschedule,{'reference':reschedule.reference,'schedule':reschedule.proposed_schedule})
+        return Response(self.get_serializer(reschedule).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reject(self, request, pk=None):
+        reschedule = LoanRescheduleRequest.objects.select_for_update().get(pk=self.get_object().pk)
+        if reschedule.status != 'pending':
+            raise ValidationError('Only pending reschedule requests can be rejected.')
+        if reschedule.requested_by_id == request.user.id:
+            raise ValidationError('The requester cannot reject their own reschedule.')
+        reason = str(request.data.get('reason','')).strip()
+        if not reason:
+            raise ValidationError({'reason':'A rejection reason is required.'})
+        reschedule.status='rejected'; reschedule.rejected_by=request.user; reschedule.rejected_at=timezone.now(); reschedule.rejection_reason=reason[:2000]
+        reschedule.save(update_fields=['status','rejected_by','rejected_at','rejection_reason'])
+        record_audit(request.user,'loan.reschedule_rejected',reschedule,{'reason':reschedule.rejection_reason})
+        return Response(self.get_serializer(reschedule).data)
