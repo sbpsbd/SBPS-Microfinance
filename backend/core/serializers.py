@@ -619,6 +619,12 @@ class OpeningBalanceBatchSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'branch': 'An active staff profile is required.'})
         if branch is None:
             raise serializers.ValidationError({'branch': 'Select a branch.'})
+        as_of_date = attrs.get('as_of_date', getattr(self.instance, 'as_of_date', None))
+        duplicate = OpeningBalanceBatch.objects.filter(branch=branch, as_of_date=as_of_date)
+        if self.instance:
+            duplicate = duplicate.exclude(pk=self.instance.pk)
+        if as_of_date and duplicate.exists():
+            raise serializers.ValidationError({'as_of_date': 'An opening balance batch already exists for this branch and date.'})
         if assigned is not None and branch.pk != assigned:
             raise serializers.ValidationError({'branch': 'You can only manage opening balances for your assigned branch.'})
         if self.instance and self.instance.status != 'draft':
