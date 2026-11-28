@@ -750,3 +750,83 @@ class LoanApprovalCeilingWorkflowTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.application.refresh_from_db()
         self.assertEqual(self.application.status, 'approved')
+
+
+from .models import LoanAccount, Installment, Repayment, SavingsAccount, SavingsTransaction, LoanProduct, SavingsProduct
+from .views import LoanAccountViewSet, SavingsAccountViewSet
+
+
+class CollectionValidationTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        User = get_user_model()
+        self.user = User.objects.create_user(username='collection-test-user')
+        StaffProfile.objects.create(user=self.user, role='admin', branch=None)
+        organization = Organization.objects.create(name='Collection Test', short_name='CT')
+        self.branch = Branch.objects.create(organization=organization, name='Collection Branch', code='CT')
+        self.member = Member.objects.create(
+            branch=self.branch, member_no='CT-M1', full_name='Collection Member',
+            status='active', approval_status='approved',
+        )
+        self.loan_product = LoanProduct.objects.create(
+            name='Collection Loan', code='CT-LN', annual_interest_rate=0,
+            min_amount=100, max_amount=50000, min_periods=1, max_periods=52,
+        )
+        self.application = LoanApplication.objects.create(
+            member=self.member, product=self.loan_product, requested_amount=Decimal('1000.00'),
+            requested_periods=1, purpose='Test', applied_by=self.user, status='disbursed',
+        )
+        self.loan = LoanAccount.objects.create(
+            application=self.application, account_no='CT-LN-0001', principal_amount=Decimal('1000.00'),
+            total_interest=Decimal('0.00'), disbursed_on=date(2026, 11, 1),
+        )
+        self.installment = Installment.objects.create(
+            loan=self.loan, number=1, due_date=date(2026, 11, 8),
+            principal_due=Decimal('1000.00'), interest_due=Decimal('0.00'),
+        )
+        self.savings_product = SavingsProduct.objects.create(
+            name='Collection Savings', code='CT-SV', annual_interest_rate=0,
+            minimum_balance=0, is_withdrawable=True,
+        )
+        self.savings = SavingsAccount.objects.create(
+            member=self.member, product=self.savings_product, account_no='CT-SV-0001',
+            opened_on=date(2026, 11, 1),
+        )
+
+    def test_duplicate_loan_receipt_is_rejected_before_second_posting(self):
+        Repayment.objects.create(
+            loan=self.loan, receipt_no='CT-R-001', amount=Decimal('10.00'),
+            received_on=date(2026, 11, 20), payment_channel='cash', received_by=self.user,
+        )
+        request = self.factory.post('/api/loan-accounts/1/collect/', {
+            'receipt_no':'CT-R-001','amount':'10.00','received_on':'2026-11-20','payment_channel':'cash'
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        response = LoanAccountViewSet.as_view({'post':'collect'})(request, pk=self.loan.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Repayment.objects.filter(receipt_no='CT-R-001').count(), 1)
+
+    def test_duplicate_savings_transaction_is_rejected(self):
+        SavingsTransaction.objects.create(
+            account=self.savings, transaction_no='CT-S-001', transaction_type='deposit',
+            amount=Decimal('10.00'), transaction_date=date(2026, 11, 20),
+            channel='cash', received_by=self.user,
+        )
+        request = self.factory.post('/api/savings-accounts/1/transact/', {
+            'transaction_no':'CT-S-001','transaction_type':'deposit','amount':'10.00',
+            'transaction_date':'2026-11-20','channel':'cash'
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        response = SavingsAccountViewSet.as_view({'post':'transact'})(request, pk=self.savings.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(SavingsTransaction.objects.filter(transaction_no='CT-S-001').count(), 1)
+
+    def test_future_collection_date_is_rejected(self):
+        future = date(2099, 1, 1)
+        request = self.factory.post('/api/loan-accounts/1/collect/', {
+            'receipt_no':'CT-R-FUTURE','amount':'10.00','received_on':future.isoformat(),'payment_channel':'bank'
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        response = LoanAccountViewSet.as_view({'post':'collect'})(request, pk=self.loan.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Repayment.objects.filter(receipt_no='CT-R-FUTURE').exists())
