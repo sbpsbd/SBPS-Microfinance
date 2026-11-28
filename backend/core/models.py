@@ -141,3 +141,79 @@ class RepaymentAllocation(models.Model):
     interest_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['repayment','installment'], name='unique_repayment_installment_allocation')]
+
+
+class SavingsProduct(models.Model):
+    name = models.CharField(max_length=120, unique=True)
+    code = models.CharField(max_length=30, unique=True)
+    annual_interest_rate = models.DecimalField(max_digits=7, decimal_places=4, default=0)
+    minimum_balance = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    is_withdrawable = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    def __str__(self): return f'{self.code} - {self.name}'
+
+class SavingsAccount(models.Model):
+    STATUSES = [('active','Active'),('closed','Closed')]
+    member = models.ForeignKey(Member, on_delete=models.PROTECT, related_name='savings_accounts')
+    product = models.ForeignKey(SavingsProduct, on_delete=models.PROTECT, related_name='accounts')
+    account_no = models.CharField(max_length=50, unique=True)
+    opened_on = models.DateField()
+    status = models.CharField(max_length=10, choices=STATUSES, default='active')
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self): return self.account_no
+    @property
+    def balance(self):
+        totals = self.transactions.aggregate(
+            deposits=models.Sum('amount', filter=models.Q(transaction_type='deposit')),
+            withdrawals=models.Sum('amount', filter=models.Q(transaction_type='withdrawal')),
+            interest=models.Sum('amount', filter=models.Q(transaction_type='interest')),
+        )
+        return (totals['deposits'] or 0) + (totals['interest'] or 0) - (totals['withdrawals'] or 0)
+
+class SavingsTransaction(models.Model):
+    TYPES = [('deposit','Deposit'),('withdrawal','Withdrawal'),('interest','Interest')]
+    CHANNELS = [('cash','Cash'),('bank','Bank'),('bkash','bKash'),('nagad','Nagad'),('other','Other')]
+    account = models.ForeignKey(SavingsAccount, on_delete=models.PROTECT, related_name='transactions')
+    transaction_no = models.CharField(max_length=60, unique=True)
+    transaction_type = models.CharField(max_length=12, choices=TYPES)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    transaction_date = models.DateField()
+    channel = models.CharField(max_length=20, choices=CHANNELS, default='cash')
+    reference = models.CharField(max_length=100, blank=True)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta: ordering = ['-transaction_date','-created_at']
+    def __str__(self): return self.transaction_no
+
+class ChartOfAccount(models.Model):
+    TYPES = [('asset','Asset'),('liability','Liability'),('equity','Equity'),('income','Income'),('expense','Expense')]
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=160)
+    account_type = models.CharField(max_length=12, choices=TYPES)
+    parent = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='children')
+    is_control_account = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    def __str__(self): return f'{self.code} - {self.name}'
+
+class JournalEntry(models.Model):
+    STATUSES = [('draft','Draft'),('posted','Posted')]
+    voucher_no = models.CharField(max_length=60, unique=True)
+    entry_date = models.DateField()
+    narration = models.TextField()
+    status = models.CharField(max_length=10, choices=STATUSES, default='draft')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='journal_entries_created')
+    posted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='journal_entries_posted')
+    posted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta: ordering = ['-entry_date','-created_at']
+    def __str__(self): return self.voucher_no
+
+class JournalLine(models.Model):
+    entry = models.ForeignKey(JournalEntry, on_delete=models.PROTECT, related_name='lines')
+    account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='journal_lines')
+    debit = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    credit = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    description = models.CharField(max_length=255, blank=True)
+    class Meta:
+        constraints = [models.CheckConstraint(condition=(models.Q(debit__gte=0) & models.Q(credit__gte=0)), name='journal_line_nonnegative_amounts')]
+    def __str__(self): return f'{self.entry.voucher_no} - {self.account.code}'
