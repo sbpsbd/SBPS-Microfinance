@@ -292,3 +292,23 @@ class OpeningBalanceBatchAdmin(admin.ModelAdmin):
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
+
+
+from .models import MemberOpeningBalanceBatch, MemberOpeningBalanceLine
+
+class MemberOpeningBalanceLineInline(admin.TabularInline):
+    model = MemberOpeningBalanceLine
+    extra = 0
+    can_delete = False
+    readonly_fields = ('account_type', 'member', 'account_no', 'loan_product', 'savings_product', 'disbursed_on', 'opened_on', 'principal_outstanding', 'interest_outstanding', 'savings_balance', 'schedule', 'loan_account', 'savings_account')
+
+@admin.register(MemberOpeningBalanceBatch)
+class MemberOpeningBalanceBatchAdmin(admin.ModelAdmin):
+    list_display = ('reference', 'branch', 'as_of_date', 'status', 'created_by', 'posted_by', 'reconciled_by')
+    list_filter = ('branch', 'status', 'as_of_date')
+    search_fields = ('reference', 'branch__code', 'branch__name')
+    readonly_fields = ('status', 'created_by', 'submitted_by', 'submitted_at', 'posted_by', 'posted_at', 'reconciled_by', 'reconciled_at', 'reconciliation', 'created_at')
+    inlines = [MemberOpeningBalanceLineInline]
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
