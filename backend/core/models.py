@@ -36,7 +36,7 @@ class WorkingAreaLog(models.Model):
     STATUSES = [('draft', 'Draft'), ('submitted', 'Submitted'), ('approved', 'Approved')]
     employee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='working_area_logs')
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='working_area_logs')
-    samity = models.ForeignKey(Samity, on_delete=models.PROTECT, null=True, blank=True, related_name='working_area_logs')
+    samity = models.ForeignKey('Samity', on_delete=models.PROTECT, null=True, blank=True, related_name='working_area_logs')
     work_date = models.DateField()
     area_name = models.CharField(max_length=180)
     activity = models.CharField(max_length=180)
