@@ -145,3 +145,14 @@ This import creates **subledger records only** and deliberately does not create 
 - `POST /api/savings-accounts/{id}/reverse_transaction/` requires `transaction_id` and a reason. It creates a compensating savings transaction and an opposite posted journal; reversing a deposit is blocked if it would breach the current available or minimum balance.
 - Only administrators and accountants may perform reversals. The original receipt/transaction creator cannot reverse their own transaction. Original transactions remain immutable; each can be reversed only once, and reversal records are retained read-only in Django Admin.
 - Reversals are posted on the current business date; the original transaction and original journal remain unchanged. Review the resulting receipt and daily cash/bank reconciliation as part of the correction process.
+
+
+## Phase 12.6 — overdue recovery follow-ups and controlled rescheduling
+
+- Existing overdue portfolio report remains available at `GET /api/reports/operational/overdue-borrowers/` with the standard operational report filters.
+- `/api/recovery-followups/` records dated field visits, phone calls, messages, meetings, outcomes, payment promises, and next follow-up dates. Records are branch-scoped, attributed to the staff officer, audited, and cannot be deleted through the API.
+- `/api/loan-reschedules/` creates a pending reschedule request. Submit every unpaid installment in its existing sequence with `installment_id`, new `due_date`, `remaining_principal`, and `remaining_interest`. Paid installments are never changed.
+- A reschedule must preserve total outstanding principal and interest. Interest concessions must use the separate approved rebate process. An independent administrator/accountant must approve or reject the request with a reason for rejection.
+- Approval checks that no collections or schedule changes occurred after the request, then updates only unpaid installment due dates and remaining amounts. Original and proposed schedules remain stored on the request for audit.
+- Endpoints: `GET/POST/PUT/PATCH /api/recovery-followups/`; `GET/POST /api/loan-reschedules/`; `POST /api/loan-reschedules/{id}/approve/`; `POST /api/loan-reschedules/{id}/reject/`.
+- This is an operational recovery workflow, not an official MRA/PKSF rescheduling classification or provision calculation. Confirm regulatory treatment and required approvals with SBPS management/accountant before production use.
