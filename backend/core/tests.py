@@ -503,3 +503,68 @@ class MemberModuleAPITests(TestCase):
         passbook_serializer = MemberPassbookSerializer(data={'member': other_member.pk, 'stock': stock.pk, 'serial_no': 1, 'issued_on': '2026-11-28'}, context={'request': type('Request', (), {'user': self.officer})()})
         self.assertFalse(passbook_serializer.is_valid())
         self.assertIn('member', passbook_serializer.errors)
+
+
+from .models import OpeningBalanceBatch
+from .views import OpeningBalanceBatchViewSet
+
+class OpeningBalanceBatchAPITests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.org = Organization.objects.create(name='Opening Balance Org', short_name='OBO')
+        self.branch = Branch.objects.create(organization=self.org, name='Opening Branch', code='OBR')
+        self.maker = get_user_model().objects.create_user(username='opening-maker')
+        StaffProfile.objects.create(user=self.maker, role='accountant', branch=self.branch)
+        self.checker = get_user_model().objects.create_user(username='opening-checker')
+        StaffProfile.objects.create(user=self.checker, role='accountant', branch=self.branch)
+        self.cash = ChartOfAccount.objects.create(code='OB-CASH', name='Opening cash', account_type='asset')
+        self.capital = ChartOfAccount.objects.create(code='OB-CAP', name='Opening capital', account_type='equity')
+
+    def create_batch(self, debit='1000.00', credit='1000.00'):
+        request = self.factory.post('/api/opening-balance-batches/', {
+            'branch': self.branch.pk, 'as_of_date': '2026-06-30', 'reference': 'FY26-OPEN',
+            'narration': 'Opening trial balance', 'lines': [
+                {'account': self.cash.pk, 'debit': debit, 'credit': '0.00', 'description': 'Cash brought forward'},
+                {'account': self.capital.pk, 'debit': '0.00', 'credit': credit, 'description': 'Opening capital'},
+            ]
+        }, format='json')
+        force_authenticate(request, user=self.maker)
+        return OpeningBalanceBatchViewSet.as_view({'post': 'create'})(request)
+
+    def test_balanced_batch_requires_separate_poster_and_creates_posted_journal(self):
+        response = self.create_batch()
+        self.assertEqual(response.status_code, 201, response.data)
+        batch_id = response.data['id']
+        request = self.factory.post(f'/api/opening-balance-batches/{batch_id}/submit/')
+        force_authenticate(request, user=self.maker)
+        response = OpeningBalanceBatchViewSet.as_view({'post': 'submit'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 200, response.data)
+        request = self.factory.post(f'/api/opening-balance-batches/{batch_id}/post/')
+        force_authenticate(request, user=self.maker)
+        response = OpeningBalanceBatchViewSet.as_view({'post': 'post'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 400)
+        request = self.factory.post(f'/api/opening-balance-batches/{batch_id}/post/')
+        force_authenticate(request, user=self.checker)
+        response = OpeningBalanceBatchViewSet.as_view({'post': 'post'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 200, response.data)
+        batch = OpeningBalanceBatch.objects.get(pk=batch_id)
+        self.assertEqual(batch.status, 'posted')
+        self.assertEqual(batch.journal_entry.status, 'posted')
+        self.assertEqual(batch.journal_entry.lines.count(), 2)
+        self.assertEqual(batch.journal_entry.source_reference, f'opening_balance_batch:{batch.pk}')
+
+    def test_unbalanced_batch_cannot_be_submitted(self):
+        response = self.create_batch(debit='1000.00', credit='900.00')
+        self.assertEqual(response.status_code, 201, response.data)
+        batch_id = response.data['id']
+        request = self.factory.post(f'/api/opening-balance-batches/{batch_id}/submit/')
+        force_authenticate(request, user=self.maker)
+        response = OpeningBalanceBatchViewSet.as_view({'post': 'submit'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(OpeningBalanceBatch.objects.get(pk=batch_id).status, 'draft')
+
+    def test_branch_date_batch_is_unique(self):
+        response = self.create_batch()
+        self.assertEqual(response.status_code, 201, response.data)
+        duplicate = self.create_batch()
+        self.assertEqual(duplicate.status_code, 400)
