@@ -192,6 +192,43 @@ class FinancialLifecycleEndToEndTests(TestCase):
             JournalEntry.objects.filter(source_reference__startswith="savings_transaction:").count(), 2
         )
 
+        # The published statements and bankbook must reconcile to these same posted entries.
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        trial = client.get(reverse("trial-balance"), {"date_from": today.isoformat(), "date_to": today.isoformat()})
+        self.assertEqual(trial.status_code, 200, trial.data)
+        self.assertTrue(trial.data["balanced"])
+        self.assertEqual(trial.data["total_debit"], trial.data["total_credit"])
+
+        balance_sheet = client.get(
+            reverse("balance-sheet"), {"date_from": today.isoformat(), "date_to": today.isoformat()}
+        )
+        self.assertEqual(balance_sheet.status_code, 200, balance_sheet.data)
+        self.assertTrue(balance_sheet.data["balanced"])
+
+        income_expenditure = client.get(
+            reverse("income-expenditure"), {"date_from": today.isoformat(), "date_to": today.isoformat()}
+        )
+        self.assertEqual(income_expenditure.status_code, 200, income_expenditure.data)
+        self.assertEqual(
+            income_expenditure.data["surplus_or_deficit"],
+            income_expenditure.data["total_income"] - income_expenditure.data["total_expenditure"],
+        )
+
+        bankbook = client.get(
+            reverse("cashbook"),
+            {"account_id": self.bank.pk, "date_from": today.isoformat(), "date_to": today.isoformat()},
+        )
+        self.assertEqual(bankbook.status_code, 200, bankbook.data)
+        self.assertEqual(
+            bankbook.data["closing_debit_less_credit"],
+            bankbook.data["period_debit"] - bankbook.data["period_credit"],
+        )
+        self.assertEqual(
+            bankbook.data["period_debit"] - bankbook.data["period_credit"],
+            total_due + Decimal("500.00") - Decimal("125.00"),
+        )
+
     def test_withdrawal_cannot_breach_minimum_balance_and_posts_nothing(self):
         today = timezone.localdate()
         product = SavingsProduct.objects.create(
