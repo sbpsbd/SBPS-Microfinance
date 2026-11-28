@@ -353,3 +353,22 @@ class CashbookReportView(AccountLedgerReportView):
         data['report']='cashbook_or_bankbook'
         data['note']='Select the cash or bank chart-of-account ID. This report shows posted journal movements only.'
         return response
+
+
+class ApprovalQueueView(APIView):
+    """Read-only work queue; approvals remain explicit actions on source records."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request):
+        from .models import JournalEntry
+        from .serializers import JournalEntrySerializer
+        branch_id = request.user.staffprofile.branch_id if not request.user.is_superuser else None
+        loans = LoanApplication.objects.filter(status='submitted').select_related('member', 'product', 'applied_by').order_by('created_at')
+        if branch_id:
+            loans = loans.filter(member__branch_id=branch_id)
+        journals = JournalEntry.objects.filter(status='draft').select_related('created_by').prefetch_related('lines__account').order_by('entry_date', 'created_at')
+        return Response({
+            'loan_applications': LoanApplicationSerializer(loans, many=True, context={'request': request}).data,
+            'journal_entries': JournalEntrySerializer(journals, many=True, context={'request': request}).data,
+            'note': 'Journal entries have no branch field yet and are therefore visible only to organization-wide accounting approvers.'
+        })
