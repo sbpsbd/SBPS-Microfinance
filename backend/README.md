@@ -1,6 +1,6 @@
 # Backend
 
-Django REST Framework API with PostgreSQL configuration. Current implemented foundation includes branches, samities, members, loan products, loan applications, loan accounts, installment schedules, repayment receipts, and repayment allocations.
+Django REST Framework API with PostgreSQL configuration. The development foundation includes member and samity management, loan products/applications/disbursement schedules/repayments, savings products/accounts/transactions, chart of accounts, and draft/posted journal entries.
 
 ## Local development
 
@@ -15,25 +15,36 @@ python manage.py runserver
 
 Health check: `GET http://localhost:8000/api/health/`
 
-## Authenticated API routes
+## API routes (authentication required)
 
-- `GET /api/branches/`
-- `GET, POST, PUT, PATCH, DELETE /api/samities/`
-- `GET, POST, PUT, PATCH, DELETE /api/members/`
-- `GET, POST, PUT, PATCH, DELETE /api/loan-products/`
-- `GET, POST /api/loan-applications/`
-- `POST /api/loan-applications/{id}/approve/`
-- `POST /api/loan-applications/{id}/reject/` (requires a reason in `note`)
-- `POST /api/loan-applications/{id}/disburse/` (optional `disbursed_on` as YYYY-MM-DD)
-- `GET /api/loan-accounts/` (includes installment schedule)
-- `POST /api/loan-accounts/{id}/collect/`
+- Members and groups: `/api/branches/`, `/api/samities/`, `/api/members/`
+- Loans: `/api/loan-products/`, `/api/loan-applications/`, `/api/loan-accounts/`
+- Loan actions: `POST /api/loan-applications/{id}/approve/`, `reject/`, `disburse/`; `POST /api/loan-accounts/{id}/collect/`
+- Savings: `/api/savings-products/`, `/api/savings-accounts/`
+- Savings transaction: `POST /api/savings-accounts/{id}/transact/`
+- General ledger setup: `/api/chart-of-accounts/`
+- Journals: `/api/journal-entries/`; `POST /api/journal-entries/{id}/post/`
 
-Repayment collection JSON fields: `receipt_no`, `amount`, `received_on`, `payment_channel` (cash/bank/bkash/nagad/other), and optional `reference`. Collections allocate to oldest outstanding installments, interest first, then principal. Each allocation is stored for traceability.
+Savings transaction JSON: `transaction_no`, `transaction_type` (deposit/withdrawal), `amount`, `transaction_date`, `channel` (cash/bank/bkash/nagad/other), optional `reference`. Withdrawals are blocked if the product disallows withdrawals, funds are insufficient, or the minimum balance would be breached. Savings balance is calculated from the transaction history.
 
-Search uses `?search=...`; filters are available for branch, member, status, product, frequency, and calculation method where configured.
+Journal entry JSON example:
 
-## Important accounting and safety limitations
+```json
+{
+  "voucher_no": "JV-0001",
+  "entry_date": "2026-11-28",
+  "narration": "Opening journal test",
+  "lines": [
+    {"account": 1, "debit": "1000.00", "credit": "0.00", "description": "Cash"},
+    {"account": 2, "debit": "0.00", "credit": "1000.00", "description": "Capital"}
+  ]
+}
+```
 
-This is a development-stage workflow, not a production-ready microfinance core. Loan disbursement and repayment endpoints currently create operational records but are **not yet integrated with a balanced double-entry general ledger, cashbook, bank reconciliation, reversals, or teller close**. Do not use for real money until those controls are implemented and independently reconciled.
+Create a draft journal, then post it using the `post` action. Posting requires at least two lines, positive balanced debit and credit totals, and active account codes. Posted entries cannot be edited through the API.
 
-The current API uses basic authenticated-user permissions only. It does not yet enforce branch-scoped access, maker-checker separation, immutable audit trails, receipt cancellation/reversal controls, or MFA. A reviewer must not approve their own application in the production policy. Do not expose this API publicly or enter real member identities or financial transactions.
+## Important limitations
+
+This is development code and has not yet been run or independently tested. Savings deposits/withdrawals and loan disbursements/repayments are **not automatically posted to the general ledger**. There is no cashbook/bankbook, bank reconciliation, teller close, reversal workflow, automated savings-interest accrual, trial balance, or financial statements yet. Do not use this code for live member data or real money.
+
+Basic authenticated-user permissions are in place, but branch-scoped access, fine-grained role permissions, full maker-checker enforcement, immutable audit trails, MFA, idempotency protection, and production security hardening are outstanding. Do not expose this API publicly.
