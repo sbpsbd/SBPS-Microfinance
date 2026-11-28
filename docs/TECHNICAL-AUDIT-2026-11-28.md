@@ -15,7 +15,7 @@ This is a targeted static review, not a complete line-by-line audit, penetration
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
-| SEC-001 | High | Staff authorization and branch-scope resolution checked `StaffProfile.is_active` but ignored the separate `employment_status` field. A profile marked inactive/resigned could retain access if the boolean was not also cleared. | Fixed on audit branch; regression tests added |
+| SEC-001 | High | The shared staff permission/branch-scope helpers and the specialized loan-provisioning/loan-insurance API helpers checked `StaffProfile.is_active` but ignored `employment_status`. A profile marked inactive/resigned could retain access if the boolean was not also cleared. | Fixed on audit branch; regression tests added |
 | SEC-002 | High | An unrecognized non-safe custom ViewSet action fell back to the resource's `read` permission. This made future write actions easy to expose accidentally. | Fixed on audit branch; regression test added |
 | REL-001 | Critical release blocker | Production Compose starts PostgreSQL and Django API only. It does not include the local web frontend or TLS reverse proxy required by the offline branch design. | Open |
 | REL-002 | High | The web package manifest uses unpinned `latest` versions for Vite and React dependencies. This makes builds non-reproducible and creates dependency drift risk. | Open |
@@ -28,7 +28,7 @@ This is a targeted static review, not a complete line-by-line audit, penetration
 
 ### SEC-001 — Employment-status enforcement
 
-Both `SBPSPermission.has_permission()` and `staff_branch()` now require:
+`SBPSPermission.has_permission()`, `staff_branch()`, and the duplicated role/branch checks in `LoanProvisioningView` and `LoanInsuranceView` now require:
 - `StaffProfile.is_active == True`
 - `StaffProfile.employment_status == "active"`
 
@@ -40,7 +40,7 @@ Unknown non-safe actions now receive a deny policy instead of inheriting read pe
 
 ### Regression tests added
 
-- Resigned staff are denied even if `is_active` was accidentally left true.
+- Resigned staff are denied even if `is_active` was accidentally left true, including through the provisioning and insurance APIs.
 - Inactive employment status is denied.
 - An unclassified custom write action is denied to a field-officer/read role.
 - Active staff can still read resources within their assigned branch.
