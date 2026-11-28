@@ -273,6 +273,48 @@ class RepaymentAllocation(models.Model):
         constraints = [models.UniqueConstraint(fields=['repayment','installment'], name='unique_repayment_installment_allocation')]
 
 
+class LoanAdvanceReceipt(models.Model):
+    """Cash/bank received ahead of scheduled loan installments; held as a liability until applied."""
+    CHANNELS = [('cash','Cash'),('bank','Bank'),('bkash','bKash'),('nagad','Nagad'),('other','Other')]
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='advance_receipts')
+    receipt_no = models.CharField(max_length=60, unique=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    received_on = models.DateField()
+    payment_channel = models.CharField(max_length=20, choices=CHANNELS, default='cash')
+    reference = models.CharField(max_length=100, blank=True)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_advances_received')
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-received_on', '-created_at']
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='loan_advance_amount_positive')]
+    @property
+    def applied_amount(self):
+        return self.adjustments.aggregate(total=models.Sum('amount'))['total'] or Decimal('0.00')
+    @property
+    def available_balance(self):
+        return self.amount - self.applied_amount
+    def __str__(self): return self.receipt_no
+
+
+class LoanAdvanceAdjustment(models.Model):
+    """Allocation of an advance liability to a future scheduled installment."""
+    receipt = models.ForeignKey(LoanAdvanceReceipt, on_delete=models.PROTECT, related_name='adjustments')
+    installment = models.ForeignKey(Installment, on_delete=models.PROTECT, related_name='advance_adjustments')
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    principal_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    interest_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    adjusted_on = models.DateField()
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_advance_adjustments')
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['adjusted_on', 'id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='loan_advance_adjustment_positive'),
+            models.CheckConstraint(condition=models.Q(principal_amount__gte=0) & models.Q(interest_amount__gte=0), name='loan_advance_split_nonnegative'),
+        ]
+    def __str__(self): return f'{self.receipt.receipt_no} -> {self.installment}'
+
+
 class SavingsProduct(models.Model):
     name = models.CharField(max_length=120, unique=True)
     code = models.CharField(max_length=30, unique=True)
@@ -334,6 +376,7 @@ class AccountingSettings(models.Model):
     loan_receivable_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_settings')
     loan_interest_income_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_interest_settings')
     member_savings_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_savings_settings')
+    loan_advance_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_advance_settings', null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def save(self, *args, **kwargs):
