@@ -936,6 +936,12 @@ class ReportCatalogView(APIView):
         return Response({
             'language_options': ['en', 'bn'],
             'filters': ['date_from', 'date_to', 'branch_id', 'samity_id', 'member_id', 'member_no', 'account_no', 'loan_account_id'],
+            'pksf_preliminary_financial_extracts': [
+                {'key': 'pomis-4', 'name_en': 'POMIS-4 Income and Expenditure Extract', 'name_bn': 'পমিস-৪ আয়-ব্যয় তথ্য'},
+                {'key': 'pomis-5', 'name_en': 'POMIS-5 Balance Sheet Extract', 'name_bn': 'পমিস-৫ উদ্বৃত্তপত্র তথ্য'},
+                {'key': 'pomis-5a', 'name_en': 'POMIS-5A Notes Extract', 'name_bn': 'পমিস-৫এ তফসিল তথ্য'},
+                {'key': 'pomis-6', 'name_en': 'POMIS-6 Receipts and Payments Extract', 'name_bn': 'পমিস-৬ প্রাপ্তি ও প্রদান তথ্য'},
+            ],
             'pksf_preliminary_extracts': [
                 {'key': 'pomis-1', 'name_en': 'PKSF POMIS-1 Savings Data Extract', 'name_bn': 'পিকেএসএফ পমিস-১ সঞ্চয় তথ্য'},
                 {'key': 'pomis-2', 'name_en': 'PKSF POMIS-2 Loan Data Extract', 'name_bn': 'পিকেএসএফ পমিস-২ ঋণ তথ্য'},
