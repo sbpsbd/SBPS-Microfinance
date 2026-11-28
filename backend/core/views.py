@@ -664,3 +664,267 @@ class ApprovalQueueView(APIView):
             'journal_entries': JournalEntrySerializer(journals, many=True, context={'request': request}).data,
             'note': 'Journal approval queue is filtered to the staff member’s assigned branch.'
         })
+
+
+class OperationalReportView(APIView):
+    """First operational report pack; all queries are restricted to the caller's authorized branch."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request, report_key):
+        date_from, date_to = report_dates(request)
+        branch_id = report_branch_id(request)
+        members = Member.objects.select_related('branch', 'samity')
+        if branch_id is not None:
+            members = members.filter(branch_id=branch_id)
+        if request.query_params.get('member_id'):
+            members = members.filter(pk=request.query_params['member_id'])
+        if request.query_params.get('samity_id'):
+            members = members.filter(samity_id=request.query_params['samity_id'])
+        if request.query_params.get('member_no'):
+            members = members.filter(member_no=request.query_params['member_no'])
+
+        loans = LoanAccount.objects.select_related(
+            'application__member__branch', 'application__member__samity', 'application__product'
+        ).prefetch_related('installments', 'repayments')
+        if branch_id is not None:
+            loans = loans.filter(application__member__branch_id=branch_id)
+        if request.query_params.get('member_id'):
+            loans = loans.filter(application__member_id=request.query_params['member_id'])
+        if request.query_params.get('samity_id'):
+            loans = loans.filter(application__member__samity_id=request.query_params['samity_id'])
+        if request.query_params.get('loan_account_id'):
+            loans = loans.filter(pk=request.query_params['loan_account_id'])
+        if request.query_params.get('account_no'):
+            loans = loans.filter(account_no=request.query_params['account_no'])
+
+        savings = SavingsAccount.objects.select_related('member__branch', 'member__samity', 'product').prefetch_related('transactions')
+        if branch_id is not None:
+            savings = savings.filter(member__branch_id=branch_id)
+        if request.query_params.get('member_id'):
+            savings = savings.filter(member_id=request.query_params['member_id'])
+        if request.query_params.get('samity_id'):
+            savings = savings.filter(member__samity_id=request.query_params['samity_id'])
+        if request.query_params.get('account_no'):
+            savings = savings.filter(account_no=request.query_params['account_no'])
+
+        def member_row(member):
+            return {
+                'member_id': member.pk, 'member_no': member.member_no, 'name': member.full_name,
+                'guardian_name': member.guardian_name, 'phone': member.phone, 'address': member.address,
+                'gender': member.gender, 'joined_on': member.joined_on, 'status': member.status,
+                'branch': member.branch.name, 'branch_id': member.branch_id,
+                'samity': member.samity.name if member.samity else None,
+                'samity_id': member.samity_id,
+            }
+
+        def loan_row(loan):
+            schedule = list(loan.installments.all())
+            principal_due = sum((x.principal_due for x in schedule), Decimal('0.00'))
+            principal_paid = sum((x.principal_paid for x in schedule), Decimal('0.00'))
+            interest_due = sum((x.interest_due for x in schedule), Decimal('0.00'))
+            interest_paid = sum((x.interest_paid for x in schedule), Decimal('0.00'))
+            return {
+                'loan_account_id': loan.pk, 'account_no': loan.account_no,
+                'member': member_row(loan.application.member),
+                'product': loan.application.product.name,
+                'status': loan.status, 'disbursed_on': loan.disbursed_on,
+                'principal_amount': loan.principal_amount, 'total_interest': loan.total_interest,
+                'principal_outstanding': principal_due - principal_paid,
+                'interest_outstanding': interest_due - interest_paid,
+                'total_outstanding': (principal_due - principal_paid) + (interest_due - interest_paid),
+            }
+
+        def savings_row(account):
+            txns = list(account.transactions.filter(transaction_date__lte=date_to))
+            deposits = sum((x.amount for x in txns if x.transaction_type == 'deposit'), Decimal('0.00'))
+            withdrawals = sum((x.amount for x in txns if x.transaction_type == 'withdrawal'), Decimal('0.00'))
+            interest = sum((x.amount for x in txns if x.transaction_type == 'interest'), Decimal('0.00'))
+            return {
+                'savings_account_id': account.pk, 'account_no': account.account_no,
+                'member': member_row(account.member), 'product': account.product.name,
+                'status': account.status, 'opened_on': account.opened_on,
+                'deposits': deposits, 'withdrawals': withdrawals, 'interest': interest,
+                'balance_as_of': deposits + interest - withdrawals,
+            }
+
+        if report_key == 'borrower-ledger':
+            rows = []
+            for loan in loans:
+                row = loan_row(loan)
+                repayments = loan.repayments.filter(received_on__gte=date_from, received_on__lte=date_to).order_by('received_on', 'id')
+                row['repayments'] = [{
+                    'date': r.received_on, 'receipt_no': r.receipt_no, 'amount': r.amount,
+                    'channel': r.payment_channel, 'received_by': r.received_by.get_username(),
+                    'allocations': [{
+                        'installment_no': a.installment.number,
+                        'principal': a.principal_amount, 'interest': a.interest_amount,
+                    } for a in r.allocations.select_related('installment').all()],
+                } for r in repayments]
+                rows.append(row)
+            return Response({'report': report_key, 'date_from': date_from, 'date_to': date_to, 'branch_id': branch_id, 'rows': rows})
+
+        if report_key == 'repayment-schedule':
+            rows = []
+            for loan in loans:
+                base = loan_row(loan)
+                for inst in loan.installments.filter(due_date__gte=date_from, due_date__lte=date_to).order_by('due_date', 'number'):
+                    rows.append({
+                        **base, 'installment_no': inst.number, 'due_date': inst.due_date,
+                        'principal_due': inst.principal_due, 'interest_due': inst.interest_due,
+                        'principal_paid': inst.principal_paid, 'interest_paid': inst.interest_paid,
+                        'outstanding': inst.outstanding, 'installment_status': inst.status,
+                    })
+            return Response({'report': report_key, 'date_from': date_from, 'date_to': date_to, 'rows': rows})
+
+        if report_key in ('loan-balance', 'overdue-borrowers', 'paid-off-list', 'member-all-loan-info'):
+            rows = [loan_row(loan) for loan in loans]
+            if report_key == 'loan-balance':
+                rows = [x for x in rows if x['total_outstanding'] > 0]
+            elif report_key == 'overdue-borrowers':
+                overdue_ids = set(Installment.objects.filter(
+                    loan__in=loans, due_date__lt=timezone.localdate()
+                ).exclude(status='paid').values_list('loan_id', flat=True))
+                rows = [x for x in rows if x['loan_account_id'] in overdue_ids]
+            elif report_key == 'paid-off-list':
+                rows = [x for x in rows if x['total_outstanding'] == 0]
+            return Response({'report': report_key, 'as_of': date_to, 'branch_id': branch_id, 'rows': rows})
+
+        if report_key == 'saving-balance':
+            rows = [savings_row(x) for x in savings]
+            rows = [x for x in rows if x['balance_as_of'] != 0]
+            return Response({'report': report_key, 'as_of': date_to, 'branch_id': branch_id, 'rows': rows})
+
+        if report_key == 'loan-savings-balance':
+            loan_rows = [loan_row(x) for x in loans]
+            savings_rows = [savings_row(x) for x in savings]
+            member_ids = set(x['member']['member_id'] for x in loan_rows + savings_rows)
+            return Response({
+                'report': report_key, 'as_of': date_to, 'branch_id': branch_id,
+                'rows': [{
+                    'member': member_row(member),
+                    'loan_outstanding': sum((x['total_outstanding'] for x in loan_rows if x['member']['member_id'] == member.pk), Decimal('0.00')),
+                    'savings_balance': sum((x['balance_as_of'] for x in savings_rows if x['member']['member_id'] == member.pk), Decimal('0.00')),
+                } for member in members.filter(pk__in=member_ids)],
+            })
+
+        if report_key == 'borrower-loan-approval-list':
+            applications = LoanApplication.objects.select_related('member__branch', 'member__samity', 'product', 'applied_by', 'reviewed_by')
+            if branch_id is not None:
+                applications = applications.filter(member__branch_id=branch_id)
+            applications = applications.filter(created_at__date__gte=date_from, created_at__date__lte=date_to).order_by('-created_at')
+            return Response({'report': report_key, 'rows': [{
+                'application_id': x.pk, 'member': member_row(x.member), 'product': x.product.name,
+                'requested_amount': x.requested_amount, 'requested_periods': x.requested_periods,
+                'purpose': x.purpose, 'status': x.status, 'applied_by': x.applied_by.get_username(),
+                'reviewed_by': x.reviewed_by.get_username() if x.reviewed_by else None,
+                'reviewed_at': x.reviewed_at, 'review_note': x.review_note, 'created_at': x.created_at,
+            } for x in applications]})
+
+        if report_key == 'borrower-loan-ledger':
+            rows = []
+            for loan in loans:
+                row = loan_row(loan)
+                row['repayments'] = list(loan.repayments.filter(received_on__range=(date_from, date_to)).values(
+                    'received_on', 'receipt_no', 'amount', 'payment_channel', 'reference'
+                ))
+                if row['repayments']:
+                    rows.append(row)
+            return Response({'report': report_key, 'date_from': date_from, 'date_to': date_to, 'rows': rows})
+
+        if report_key == 'member-savings-ledger':
+            rows = []
+            for account in savings:
+                txns = account.transactions.filter(transaction_date__range=(date_from, date_to)).order_by('transaction_date', 'id')
+                running = sum((x.amount if x.transaction_type in ('deposit', 'interest') else -x.amount
+                               for x in account.transactions.filter(transaction_date__lt=date_from)), Decimal('0.00'))
+                entries = []
+                for txn in txns:
+                    running += txn.amount if txn.transaction_type in ('deposit', 'interest') else -txn.amount
+                    entries.append({
+                        'date': txn.transaction_date, 'transaction_no': txn.transaction_no,
+                        'type': txn.transaction_type, 'amount': txn.amount, 'channel': txn.channel,
+                        'running_balance': running, 'received_by': txn.received_by.get_username(),
+                    })
+                if entries:
+                    rows.append({'account_no': account.account_no, 'member': member_row(account.member), 'product': account.product.name, 'entries': entries, 'closing_balance': running})
+            return Response({'report': report_key, 'date_from': date_from, 'date_to': date_to, 'rows': rows})
+
+        if report_key in ('daily-transaction-summary', 'daily-loan-collection', 'daily-saving-collection', 'daily-recoverable-recovery'):
+            repays = Repayment.objects.filter(received_on__range=(date_from, date_to), loan__in=loans).select_related('loan__application__member__samity', 'received_by')
+            txns = SavingsTransaction.objects.filter(transaction_date__range=(date_from, date_to), account__in=savings).select_related('account__member__samity', 'received_by')
+            if report_key == 'daily-loan-collection':
+                repays = repays
+                txns = txns.none()
+            elif report_key == 'daily-saving-collection':
+                repays = repays.none()
+                txns = txns.filter(transaction_type='deposit')
+            elif report_key == 'daily-recoverable-recovery':
+                due = Installment.objects.filter(loan__in=loans, due_date__range=(date_from, date_to)).aggregate(total=Sum('principal_due') + Sum('interest_due'))['total'] if False else None
+                schedule = Installment.objects.filter(loan__in=loans, due_date__range=(date_from, date_to))
+                due_total = sum((x.principal_due + x.interest_due for x in schedule), Decimal('0.00'))
+                collected = sum((x.amount for x in repays), Decimal('0.00'))
+                return Response({'report': report_key, 'date_from': date_from, 'date_to': date_to, 'recoverable_scheduled': due_total, 'recovered': collected, 'difference': due_total - collected})
+            by_date = {}
+            for x in repays:
+                key = x.received_on.isoformat()
+                by_date.setdefault(key, {'loan_collection': Decimal('0.00'), 'savings_deposit': Decimal('0.00'), 'transaction_count': 0})
+                by_date[key]['loan_collection'] += x.amount
+                by_date[key]['transaction_count'] += 1
+            for x in txns:
+                key = x.transaction_date.isoformat()
+                by_date.setdefault(key, {'loan_collection': Decimal('0.00'), 'savings_deposit': Decimal('0.00'), 'transaction_count': 0})
+                if x.transaction_type == 'deposit':
+                    by_date[key]['savings_deposit'] += x.amount
+                by_date[key]['transaction_count'] += 1
+            rows = [{'date': k, **v, 'total_collection': v['loan_collection'] + v['savings_deposit']} for k, v in sorted(by_date.items())]
+            return Response({'report': report_key, 'date_from': date_from, 'date_to': date_to, 'rows': rows})
+
+        if report_key in ('group-ledger-loan', 'group-ledger-savings', 'loan-savings-collection-samity'):
+            rows = []
+            for member in members:
+                member_loans = loans.filter(application__member=member)
+                member_savings = savings.filter(member=member)
+                loan_total = sum((r.amount for loan in member_loans for r in loan.repayments.filter(received_on__range=(date_from, date_to))), Decimal('0.00'))
+                savings_total = sum((t.amount for account in member_savings for t in account.transactions.filter(transaction_date__range=(date_from, date_to), transaction_type='deposit')), Decimal('0.00'))
+                if report_key == 'group-ledger-loan' and loan_total == 0:
+                    continue
+                if report_key == 'group-ledger-savings' and savings_total == 0:
+                    continue
+                rows.append({'member': member_row(member), 'loan_collection': loan_total, 'savings_deposit': savings_total})
+            return Response({'report': report_key, 'date_from': date_from, 'date_to': date_to, 'rows': rows})
+
+        if report_key == 'member-profile':
+            return Response({'report': report_key, 'rows': [member_row(x) for x in members]})
+
+        if report_key == 'samity-list':
+            samities = Samity.objects.select_related('branch').order_by('branch__code', 'code')
+            if branch_id is not None:
+                samities = samities.filter(branch_id=branch_id)
+            if request.query_params.get('samity_id'):
+                samities = samities.filter(pk=request.query_params['samity_id'])
+            return Response({'report': report_key, 'rows': [{
+                'samity_id': x.pk, 'code': x.code, 'name': x.name, 'branch': x.branch.name,
+                'meeting_day': x.meeting_day, 'meeting_location': x.meeting_location,
+                'active': x.is_active, 'member_count': x.members.count(),
+            } for x in samities]})
+
+        if report_key == 'employee-list':
+            staff = StaffProfile.objects.select_related('user', 'branch').filter(is_active=True)
+            if branch_id is not None:
+                staff = staff.filter(branch_id=branch_id)
+            return Response({'report': report_key, 'rows': [{
+                'username': x.user.get_username(), 'name': x.user.get_full_name(),
+                'role': x.role, 'branch': x.branch.name if x.branch else None,
+                'email': x.user.email, 'active': x.is_active,
+            } for x in staff]})
+
+        if report_key == 'pending-disburse-list':
+            apps = LoanApplication.objects.select_related('member__branch', 'member__samity', 'product').filter(status='approved')
+            if branch_id is not None:
+                apps = apps.filter(member__branch_id=branch_id)
+            return Response({'report': report_key, 'rows': [{
+                'application_id': x.pk, 'member': member_row(x.member), 'product': x.product.name,
+                'approved_amount': x.requested_amount, 'approved_on': x.reviewed_at,
+            } for x in apps.order_by('reviewed_at') ]})
+
+        raise ValidationError({'report_key': 'Unknown operational report. See /api/reports/catalog/ for available report keys.'})
