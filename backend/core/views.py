@@ -1885,3 +1885,75 @@ class OnlyMembersInfoViewSet(viewsets.ReadOnlyModelViewSet):
     search_fields = ['member_no', 'full_name', 'phone']
     filterset_fields = ['branch', 'samity', 'status', 'gender', 'approval_status']
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
+
+
+from .models import OpeningBalanceBatch, OpeningBalanceLine
+from .serializers import OpeningBalanceBatchSerializer
+
+class OpeningBalanceBatchViewSet(viewsets.ModelViewSet):
+    queryset = OpeningBalanceBatch.objects.select_related('branch', 'created_by', 'submitted_by', 'posted_by', 'journal_entry').prefetch_related('lines__account').order_by('-as_of_date', '-created_at')
+    serializer_class = OpeningBalanceBatchSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    filterset_fields = ['branch', 'as_of_date', 'status']
+    search_fields = ['reference', 'branch__name', 'branch__code']
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, 'branch_id')
+    def perform_update(self, serializer):
+        batch = serializer.save()
+        record_audit(self.request.user, 'opening_balance.updated', batch, {'reference': batch.reference})
+    def perform_create(self, serializer):
+        batch = serializer.save()
+        record_audit(self.request.user, 'opening_balance.created', batch, {'reference': batch.reference, 'branch_id': batch.branch_id})
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def submit(self, request, pk=None):
+        batch = OpeningBalanceBatch.objects.select_for_update().get(pk=self.get_object().pk)
+        if batch.status != 'draft':
+            raise ValidationError('Only draft opening balance batches can be submitted.')
+        if batch.created_by_id != request.user.id:
+            raise ValidationError('Only the batch creator may submit this opening balance batch.')
+        lines = list(batch.lines.select_related('account').all())
+        if len(lines) < 2:
+            raise ValidationError('At least two account lines are required.')
+        if any(not line.account.is_active for line in lines):
+            raise ValidationError('Inactive chart-of-account codes cannot be submitted.')
+        debit = sum((line.debit for line in lines), Decimal('0.00'))
+        credit = sum((line.credit for line in lines), Decimal('0.00'))
+        if debit <= 0 or debit != credit:
+            raise ValidationError({'totals': f'Opening balances must balance before submission. Debit {debit}; credit {credit}.'})
+        batch.status = 'submitted'
+        batch.submitted_by = request.user
+        batch.submitted_at = timezone.now()
+        batch.save(update_fields=['status', 'submitted_by', 'submitted_at'])
+        record_audit(request.user, 'opening_balance.submitted', batch, {'debit_total': str(debit), 'credit_total': str(credit)})
+        return Response(self.get_serializer(batch).data)
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def post(self, request, pk=None):
+        batch = OpeningBalanceBatch.objects.select_for_update().get(pk=self.get_object().pk)
+        if batch.status != 'submitted':
+            raise ValidationError('Only submitted opening balance batches can be posted.')
+        if batch.created_by_id == request.user.id or batch.submitted_by_id == request.user.id:
+            raise ValidationError('Maker-checker rule: the creator/submitting user cannot post this batch.')
+        lines = list(batch.lines.select_related('account').all())
+        debit = sum((line.debit for line in lines), Decimal('0.00'))
+        credit = sum((line.credit for line in lines), Decimal('0.00'))
+        if len(lines) < 2 or debit <= 0 or debit != credit:
+            raise ValidationError('The submitted opening balance batch is no longer balanced.')
+        if any(not line.account.is_active for line in lines):
+            raise ValidationError('Inactive chart-of-account codes cannot be posted.')
+        entry = JournalEntry.objects.create(
+            branch=batch.branch, voucher_no=f'OB-{batch.branch.code}-{batch.pk:06d}',
+            source_reference=f'opening_balance_batch:{batch.pk}', entry_date=batch.as_of_date,
+            narration=f'Opening balances {batch.reference}: {batch.narration}'[:2000],
+            status='posted', created_by=batch.created_by, posted_by=request.user, posted_at=timezone.now(),
+        )
+        JournalLine.objects.bulk_create([JournalLine(entry=entry, account=line.account, debit=line.debit, credit=line.credit, description=line.description or f'Opening balance {batch.reference}') for line in lines])
+        batch.status = 'posted'
+        batch.posted_by = request.user
+        batch.posted_at = timezone.now()
+        batch.journal_entry = entry
+        batch.save(update_fields=['status', 'posted_by', 'posted_at', 'journal_entry'])
+        record_audit(request.user, 'opening_balance.posted', batch, {'voucher_no': entry.voucher_no, 'journal_entry_id': entry.pk})
+        return Response(self.get_serializer(batch).data)
