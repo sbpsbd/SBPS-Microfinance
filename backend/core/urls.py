@@ -5,7 +5,7 @@ from .views import (
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
-    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView,
+    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView,
 )
 
 router = DefaultRouter()
@@ -21,6 +21,7 @@ router.register('chart-of-accounts', ChartOfAccountViewSet, basename='chart-of-a
 router.register('journal-entries', JournalEntryViewSet, basename='journal-entry')
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
+    path('approvals/queue/', ApprovalQueueView.as_view(), name='approval-queue'),
     path('reports/trial-balance/', TrialBalanceReportView.as_view(), name='trial-balance'),
     path('reports/income-expenditure/', IncomeExpenditureReportView.as_view(), name='income-expenditure'),
     path('reports/balance-sheet/', BalanceSheetReportView.as_view(), name='balance-sheet'),
