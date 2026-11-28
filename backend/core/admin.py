@@ -22,8 +22,6 @@ class MemberAdmin(admin.ModelAdmin):
     list_filter = ('branch', 'status', 'gender')
     search_fields = ('member_no', 'full_name', 'phone')
 
-admin.site.register(StaffProfile)
-admin.site.register(AuditEvent)
 
 
 from .models import LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation
