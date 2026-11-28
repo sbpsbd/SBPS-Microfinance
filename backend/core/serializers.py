@@ -39,7 +39,7 @@ class MemberSerializer(serializers.ModelSerializer):
         return attrs
 
 
-from .models import LoanProduct, LoanApplication, LoanAccount, Installment, Repayment
+from .models import LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, LoanAdvanceReceipt, LoanAdvanceAdjustment
 
 class LoanProductSerializer(serializers.ModelSerializer):
     class Meta:
@@ -112,6 +112,38 @@ class RepaymentInputSerializer(serializers.Serializer):
 
 
 from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine
+
+class LoanAdvanceReceiptSerializer(serializers.ModelSerializer):
+    loan_account_no = serializers.CharField(source='loan.account_no', read_only=True)
+    available_balance = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    applied_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    class Meta:
+        model = LoanAdvanceReceipt
+        fields = ['id','loan','loan_account_no','receipt_no','amount','received_on','payment_channel','reference','received_by','created_at','applied_amount','available_balance']
+        read_only_fields = ['received_by','created_at','applied_amount','available_balance','loan_account_no']
+    def validate(self, attrs):
+        loan = attrs.get('loan', getattr(self.instance, 'loan', None))
+        amount = attrs.get('amount', getattr(self.instance, 'amount', None))
+        received_on = attrs.get('received_on', getattr(self.instance, 'received_on', None))
+        if loan and loan.status != 'active':
+            raise serializers.ValidationError({'loan':'Advance receipts require an active loan account.'})
+        if loan and received_on and (received_on < loan.disbursed_on or received_on > timezone.localdate()):
+            raise serializers.ValidationError({'received_on':'Receipt date must be on/after disbursement and cannot be in the future.'})
+        allowed = staff_branch(self.context['request'].user)
+        if loan and (allowed is False or (allowed is not None and loan.application.member.branch_id != allowed)):
+            raise serializers.ValidationError({'loan':'You cannot receive an advance for another branch.'})
+        if amount is not None and amount <= 0:
+            raise serializers.ValidationError({'amount':'Advance amount must be positive.'})
+        return attrs
+    def create(self, validated_data):
+        validated_data['received_by'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+class LoanAdvanceApplySerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0.01)
+    adjusted_on = serializers.DateField()
+
 
 class SavingsProductSerializer(serializers.ModelSerializer):
     class Meta:
