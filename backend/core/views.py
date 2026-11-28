@@ -93,8 +93,11 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
     search_fields = ['member__member_no','member__full_name']
 
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def approve(self, request, pk=None):
-        application = self.get_object()
+        application = LoanApplication.objects.select_for_update().get(pk=self.get_object().pk)
+        if application.applied_by_id == request.user.id:
+            raise ValidationError('The applicant who created this application cannot approve it.')
         if application.status != 'submitted':
             raise ValidationError('Only submitted applications can be approved.')
         application.status = 'approved'
@@ -105,8 +108,11 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(application).data)
 
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def reject(self, request, pk=None):
-        application = self.get_object()
+        application = LoanApplication.objects.select_for_update().get(pk=self.get_object().pk)
+        if application.applied_by_id == request.user.id:
+            raise ValidationError('The applicant who created this application cannot reject it.')
         if application.status != 'submitted':
             raise ValidationError('Only submitted applications can be rejected.')
         note = str(request.data.get('note','')).strip()
