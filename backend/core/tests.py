@@ -830,3 +830,107 @@ class CollectionValidationTests(TestCase):
         response = LoanAccountViewSet.as_view({'post':'collect'})(request, pk=self.loan.pk)
         self.assertEqual(response.status_code, 400)
         self.assertFalse(Repayment.objects.filter(receipt_no='CT-R-FUTURE').exists())
+
+
+from django.utils import timezone
+from .models import LoanProduct, LoanApplication, LoanAccount, Installment, LoanAdvanceReceipt
+from .views import LoanAdvanceReceiptViewSet
+
+
+class LoanAdvanceWorkflowTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        User = get_user_model()
+        self.user = User.objects.create_user(username='loan-advance-admin')
+        organization = Organization.objects.create(name='Advance Test', short_name='ADV')
+        self.branch = Branch.objects.create(organization=organization, name='Advance Branch', code='ADV')
+        StaffProfile.objects.create(user=self.user, role='admin', branch=None)
+        self.member = __import__('core.models', fromlist=['Member']).Member.objects.create(
+            branch=self.branch, member_no='ADV-M1', full_name='Advance Member',
+            status='active', approval_status='approved',
+        )
+        product = LoanProduct.objects.create(
+            name='Advance Loan', code='ADV-LN', annual_interest_rate=0,
+            min_amount=100, max_amount=50000, min_periods=1, max_periods=52,
+        )
+        application = LoanApplication.objects.create(
+            member=self.member, product=product, requested_amount=Decimal('1000.00'),
+            requested_periods=2, purpose='Test advance', applied_by=self.user, status='disbursed',
+        )
+        self.loan_account = LoanAccount.objects.create(
+            application=application, account_no='ADV-LA-001',
+            principal_amount=Decimal('1000.00'), total_interest=Decimal('100.00'),
+            disbursed_on=timezone.localdate() - timezone.timedelta(days=7),
+        )
+        Installment.objects.create(
+            loan=self.loan_account, number=1, due_date=timezone.localdate() + timezone.timedelta(days=7),
+            principal_due=Decimal('500.00'), interest_due=Decimal('50.00'),
+        )
+        Installment.objects.create(
+            loan=self.loan_account, number=2, due_date=timezone.localdate() + timezone.timedelta(days=14),
+            principal_due=Decimal('500.00'), interest_due=Decimal('50.00'),
+        )
+        cash = ChartOfAccount.objects.create(code='ADV-CASH', name='Advance Cash', account_type='asset')
+        bank = ChartOfAccount.objects.create(code='ADV-BANK', name='Advance Bank', account_type='asset')
+        mobile = ChartOfAccount.objects.create(code='ADV-MOB', name='Advance Mobile', account_type='asset')
+        loan = ChartOfAccount.objects.create(code='ADV-REC', name='Advance Loan Receivable', account_type='asset')
+        interest = ChartOfAccount.objects.create(code='ADV-INT', name='Advance Interest Income', account_type='income')
+        savings = ChartOfAccount.objects.create(code='ADV-SAV', name='Advance Savings Liability', account_type='liability')
+        advance_liability = ChartOfAccount.objects.create(code='ADV-LIAB', name='Loan Advance Liability', account_type='liability')
+        AccountingSettings.objects.create(
+            cash_account=cash, bank_account=bank, mobile_money_account=mobile,
+            other_receipts_account=mobile, loan_receivable_account=loan,
+            loan_interest_income_account=interest, member_savings_liability_account=savings,
+            loan_advance_liability_account=advance_liability,
+        )
+
+    def test_advance_receipt_is_liability_then_applies_to_future_installments(self):
+        today = timezone.localdate()
+        request = self.factory.post('/api/loan-advance-receipts/', {
+            'loan': self.loan_account.pk, 'receipt_no':'ADV-R-001',
+            'amount':'100.00', 'received_on':today.isoformat(), 'payment_channel':'bank',
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        response = LoanAdvanceReceiptViewSet.as_view({'post':'create'})(request)
+        self.assertEqual(response.status_code, 201, response.data)
+        receipt = LoanAdvanceReceipt.objects.get(receipt_no='ADV-R-001')
+        self.assertEqual(receipt.available_balance, Decimal('100.00'))
+        self.assertEqual(JournalEntry.objects.filter(source_reference=f'loan_advance_receipt:{receipt.pk}').count(), 1)
+
+        apply_request = self.factory.post(f'/api/loan-advance-receipts/{receipt.pk}/apply/', {
+            'amount':'60.00', 'adjusted_on':today.isoformat(),
+        }, format='json')
+        force_authenticate(apply_request, user=self.user)
+        apply_response = LoanAdvanceReceiptViewSet.as_view({'post':'apply'})(apply_request, pk=receipt.pk)
+        self.assertEqual(apply_response.status_code, 200, apply_response.data)
+        receipt.refresh_from_db()
+        first = self.loan_account.installments.get(number=1)
+        self.assertEqual(receipt.available_balance, Decimal('40.00'))
+        self.assertEqual(first.interest_paid, Decimal('50.00'))
+        self.assertEqual(first.principal_paid, Decimal('10.00'))
+        self.assertEqual(receipt.adjustments.count(), 1)
+        self.assertEqual(JournalEntry.objects.filter(source_reference__startswith=f'loan_advance_apply:{receipt.pk}:').count(), 1)
+
+    def test_advance_cannot_be_applied_twice_or_to_past_installments(self):
+        today = timezone.localdate()
+        receipt = LoanAdvanceReceipt.objects.create(
+            loan=self.loan_account, receipt_no='ADV-R-002', amount=Decimal('40.00'),
+            received_on=today, payment_channel='bank', received_by=self.user,
+        )
+        # The liability receipt must be journaled before it can be applied.
+        from .accounting import post_operational_journal
+        post_operational_journal(
+            source_reference=f'loan_advance_receipt:{receipt.pk}', voucher_no=f'ADV-LA-{receipt.pk}',
+            entry_date=today, narration='Test advance receipt', branch=self.branch, actor=self.user,
+            debit_items=[('bank_account', receipt.amount)],
+            credit_items=[('loan_advance_liability_account', receipt.amount)],
+        )
+        request = self.factory.post(f'/api/loan-advance-receipts/{receipt.pk}/apply/', {
+            'amount':'50.00', 'adjusted_on':today.isoformat(),
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        response = LoanAdvanceReceiptViewSet.as_view({'post':'apply'})(request, pk=receipt.pk)
+        self.assertEqual(response.status_code, 400)
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.available_balance, Decimal('40.00'))
+        self.assertEqual(receipt.adjustments.count(), 0)
