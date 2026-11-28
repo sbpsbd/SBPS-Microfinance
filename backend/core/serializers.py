@@ -1,8 +1,50 @@
 from decimal import Decimal
 from django.utils import timezone
 from rest_framework import serializers
-from .models import Branch, Organization, StaffProfile, Samity, Member, BankStatementLine, ChartOfAccount
+from .models import Branch, Organization, StaffProfile, Samity, Member, BankStatementLine, ChartOfAccount, LoanRebate, LoanWriteOff, LoanAccount
 from .permissions import staff_branch
+
+class LoanAdjustmentRequestSerializer(serializers.Serializer):
+    loan = serializers.PrimaryKeyRelatedField(queryset=LoanAccount.objects.all())
+    reference = serializers.CharField(max_length=60)
+    reason = serializers.CharField()
+    effective_on = serializers.DateField()
+    def validate(self, attrs):
+        loan = attrs['loan']
+        user = self.context['request'].user
+        allowed = staff_branch(user)
+        if allowed is False or (allowed is not None and loan.application.member.branch_id != allowed):
+            raise serializers.ValidationError({'loan':'You cannot request an adjustment for another branch.'})
+        if loan.status != 'active':
+            raise serializers.ValidationError({'loan':'Only active loans can be adjusted.'})
+        if attrs['effective_on'] > timezone.localdate() or attrs['effective_on'] < loan.disbursed_on:
+            raise serializers.ValidationError({'effective_on':'Date must be on/after disbursement and cannot be in the future.'})
+        if not attrs['reason'].strip():
+            raise serializers.ValidationError({'reason':'A reason is required.'})
+        return attrs
+
+
+class LoanRebateCreateSerializer(LoanAdjustmentRequestSerializer):
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0.01)
+
+
+class LoanWriteOffCreateSerializer(LoanAdjustmentRequestSerializer):
+    principal_amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0.01)
+
+
+class LoanRebateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LoanRebate
+        fields = '__all__'
+        read_only_fields = [field.name for field in LoanRebate._meta.fields]
+
+
+class LoanWriteOffSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LoanWriteOff
+        fields = '__all__'
+        read_only_fields = [field.name for field in LoanWriteOff._meta.fields]
+
 
 class BranchSerializer(serializers.ModelSerializer):
     class Meta:
