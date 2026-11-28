@@ -423,6 +423,51 @@ class SavingsTransaction(models.Model):
 
 
 
+class RecoveryFollowUp(models.Model):
+    METHODS = [('visit','Field visit'),('phone','Phone call'),('message','SMS/message'),('meeting','Meeting'),('other','Other')]
+    OUTCOMES = [('no_contact','No contact'),('contacted','Contacted'),('promise_to_pay','Promise to pay'),('part_payment','Part payment'),('dispute','Dispute raised'),('legal_review','Escalated for review'),('other','Other')]
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='recovery_followups')
+    follow_up_date = models.DateField()
+    method = models.CharField(max_length=12, choices=METHODS)
+    outcome = models.CharField(max_length=20, choices=OUTCOMES)
+    promise_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    promise_date = models.DateField(null=True, blank=True)
+    next_follow_up_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    officer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_recovery_followups')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    class Meta:
+        ordering = ['-follow_up_date','-created_at']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(promise_amount__isnull=True) | models.Q(promise_amount__gt=0), name='recovery_promise_amount_positive'),
+        ]
+    def __str__(self):
+        return f'{self.loan.account_no} - {self.follow_up_date} - {self.outcome}'
+
+
+class LoanRescheduleRequest(models.Model):
+    STATUSES = [('pending','Pending'),('approved','Approved'),('rejected','Rejected')]
+    loan = models.ForeignKey(LoanAccount, on_delete=models.PROTECT, related_name='reschedule_requests')
+    reference = models.CharField(max_length=60, unique=True)
+    reason = models.TextField()
+    effective_on = models.DateField()
+    previous_schedule = models.JSONField(default=list)
+    proposed_schedule = models.JSONField(default=list)
+    status = models.CharField(max_length=12, choices=STATUSES, default='pending')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_reschedules_requested')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_reschedules_approved')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_reschedules_rejected')
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    class Meta:
+        ordering = ['-requested_at']
+    def __str__(self):
+        return self.reference
+
+
 class TransactionReversal(models.Model):
     """Immutable audit link for an independently performed repayment or savings reversal."""
     repayment = models.OneToOneField('Repayment', on_delete=models.PROTECT, null=True, blank=True, related_name='transaction_reversal')
