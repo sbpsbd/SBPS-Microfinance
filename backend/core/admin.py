@@ -362,3 +362,14 @@ class LoanWriteOffAdmin(admin.ModelAdmin):
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
+
+
+from .models import TransactionReversal
+
+@admin.register(TransactionReversal)
+class TransactionReversalAdmin(admin.ModelAdmin):
+    list_display = ('id', 'repayment', 'savings_transaction', 'reversed_by', 'reversal_journal', 'created_at')
+    readonly_fields = ('repayment', 'savings_transaction', 'reason', 'reversed_by', 'reversal_journal', 'created_at')
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
