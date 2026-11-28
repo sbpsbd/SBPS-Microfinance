@@ -15,6 +15,7 @@ EXPECTED_TYPES = {
     'loan_interest_income_account': 'income',
     'member_savings_liability_account': 'liability',
     'loan_advance_liability_account': 'liability',
+    'loan_writeoff_expense_account': 'expense',
 }
 
 
