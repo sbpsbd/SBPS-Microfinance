@@ -59,7 +59,9 @@ def staff_branch(user):
     profile = getattr(user, 'staffprofile', None)
     if not profile or not profile.is_active:
         return False
-    # Organization-wide admin/manager profiles may have no branch assigned.
+    # Only trusted administrators/managers may operate organization-wide.
+    if profile.branch_id is None and profile.role not in ('admin', 'manager'):
+        return False
     return profile.branch_id
 
 
