@@ -23,7 +23,6 @@ class MemberSerializer(serializers.ModelSerializer):
         model = Member
         fields = ['id', 'branch', 'samity', 'group', 'category', 'member_no', 'full_name', 'guardian_name', 'father_name', 'mother_name', 'date_of_birth', 'national_id', 'birth_registration_no', 'occupation', 'nominee_name', 'nominee_relation', 'nominee_phone', 'photo_url', 'phone', 'address', 'gender', 'joined_on', 'status', 'approval_status', 'approved_by', 'approved_at', 'rejection_reason', 'created_at']
         read_only_fields = ['created_at', 'approval_status', 'approved_by', 'approved_at', 'rejection_reason']
-        read_only_fields = ['created_at']
     def validate(self, attrs):
         branch_value = attrs.get('branch', getattr(self.instance, 'branch', None))
         allowed = staff_branch(self.context['request'].user)
