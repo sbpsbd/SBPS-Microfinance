@@ -2565,7 +2565,7 @@ class LoanRescheduleRequestViewSet(viewsets.ReadOnlyModelViewSet):
             raise ValidationError({'loan':'Resolve the existing pending reschedule request first.'})
         installments = list(Installment.objects.select_for_update().filter(loan=loan).exclude(status='paid').order_by('due_date','number'))
         proposed = data['proposed_schedule']
-        if len(proposed) != len(installments) or {row['installment_id'] for row in proposed} != {row.pk for row in installments}:
+        if len(proposed) != len(installments) or [row['installment_id'] for row in proposed] != [row.pk for row in installments]:
             raise ValidationError({'proposed_schedule':'Include every unpaid installment exactly once; paid installments cannot be rescheduled.'})
         principal_total = sum((row.principal_due-row.principal_paid for row in installments), Decimal('0.00'))
         interest_total = sum((row.interest_due-row.interest_paid for row in installments), Decimal('0.00'))
