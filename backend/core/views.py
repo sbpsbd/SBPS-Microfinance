@@ -1372,7 +1372,7 @@ class MRADataReportView(APIView):
                         principal_left = max(installment.principal_due - installment.principal_paid, Decimal('0.00'))
                         interest_left = max(installment.interest_due - installment.interest_paid, Decimal('0.00'))
                         principal_outstanding += principal_left
-                        if installment.due_date < date_to and (principal_left + interest_left) > 0:
+                        if installment.due_date <= date_to and (principal_left + interest_left) > 0:
                             overdue_principal += principal_left
                             overdue_interest += interest_left
                 savings_balance = Decimal('0.00')
