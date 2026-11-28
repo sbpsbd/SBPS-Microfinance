@@ -1,6 +1,6 @@
 # Backend
 
-Django REST Framework API foundation with PostgreSQL configuration.
+Django REST Framework API with PostgreSQL configuration. Phase 2 begins with branch, samity, and member records.
 
 After starting the database and installing requirements, run:
 
@@ -13,4 +13,11 @@ python manage.py runserver
 
 Health check: `GET http://localhost:8000/api/health/`
 
-The current API is only a foundation. Branch-scoped permissions, authentication policy, financial transaction services, and production audit controls must be implemented and tested before real operations.
+Authenticated API routes:
+- `GET /api/branches/`
+- `GET, POST /api/samities/`
+- `GET, POST, PUT, PATCH, DELETE /api/members/`
+
+Member search uses `?search=...`; filters include `branch`, `samity`, `status`, and `gender`.
+
+The API currently uses Django's basic authenticated-user permission. It does not yet enforce branch-scoped roles or maker-checker controls. Configure authentication and permissions before exposing it beyond a trusted development environment. Use synthetic test data only.
