@@ -295,3 +295,65 @@ class BankReconciliationTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.statement.refresh_from_db()
         self.assertIsNone(self.statement.matched_journal_line_id)
+
+
+from .models import Designation, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, Investor, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule
+from .serializers import HolidaySerializer, AccountMappingSerializer
+from .views import DesignationViewSet, LoanPurposeViewSet, ProcessConfigViewSet
+
+
+class SetupMasterAPITests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin = get_user_model().objects.create_superuser(
+            username='setup-admin', email='setup@example.test', password='test-password'
+        )
+
+    def test_designation_and_purpose_setup_endpoints_create_records(self):
+        request = self.factory.post('/api/designations/', {'code': 'BM', 'name': 'Branch Manager'}, format='json')
+        force_authenticate(request, user=self.admin)
+        response = DesignationViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(Designation.objects.filter(code='BM').exists())
+
+        request = self.factory.post('/api/purposes/', {'code': 'AGRI', 'name': 'Agriculture'}, format='json')
+        force_authenticate(request, user=self.admin)
+        response = LoanPurposeViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(LoanPurpose.objects.filter(code='AGRI').exists())
+
+    def test_time_setup_stores_json_configuration(self):
+        request = self.factory.post('/api/time-setup/', {
+            'key': 'weekly-meeting', 'name': 'Weekly Meeting',
+            'value': {'weekday': 'sunday', 'start_time': '09:00'},
+        }, format='json')
+        force_authenticate(request, user=self.admin)
+        response = ProcessConfigViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(ProcessConfig.objects.get(key='weekly-meeting').value['weekday'], 'sunday')
+
+    def test_holiday_requires_branch_for_branch_specific_type(self):
+        serializer = HolidaySerializer(data={
+            'name': 'Branch closure', 'holiday_date': '2026-12-01',
+            'holiday_type': 'branch', 'branch': None,
+        })
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('branch', serializer.errors)
+
+    def test_account_mapping_requires_exactly_one_product_type(self):
+        organization = Organization.objects.create(name='Setup Test', short_name='ST')
+        branch = Branch.objects.create(organization=organization, name='Branch', code='SETUP')
+        loan_product = LoanProduct.objects.create(
+            name='Test Loan', code='SETUP-LN', annual_interest_rate=Decimal('12.0'),
+            max_amount=Decimal('10000.00'),
+        )
+        savings_product = SavingsProduct.objects.create(name='Test Savings', code='SETUP-SV')
+        debit = ChartOfAccount.objects.create(code='SETUP-DR', name='Debit', account_type='asset')
+        credit = ChartOfAccount.objects.create(code='SETUP-CR', name='Credit', account_type='income')
+        serializer = AccountMappingSerializer(data={
+            'key': 'test-map', 'name': 'Test mapping', 'loan_product': loan_product.pk,
+            'savings_product': savings_product.pk, 'debit_account': debit.pk,
+            'credit_account': credit.pk,
+        })
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('non_field_errors', serializer.errors)
