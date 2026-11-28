@@ -345,3 +345,76 @@ class FinancialLifecycleEndToEndTests(TestCase):
             JournalEntry.objects.filter(source_reference__startswith="loan_repayment:").count(),
             count_before,
         )
+
+    def create_savings_account(self, suffix, *, withdrawable=True):
+        today = timezone.localdate()
+        product = SavingsProduct.objects.create(
+            name=f"E2E Savings {suffix}", code=f"E2E-SV-{suffix}",
+            annual_interest_rate=0, minimum_balance=Decimal("0.00"),
+            is_withdrawable=withdrawable,
+        )
+        return SavingsAccount.objects.create(
+            member=self.member, product=product,
+            account_no=f"E2E-SV-{suffix}", opened_on=today,
+        )
+
+    def savings_transaction(self, account, transaction_no, transaction_type, amount):
+        request = self.factory.post(
+            f"/api/savings-accounts/{account.pk}/transact/",
+            {
+                "transaction_no": transaction_no, "transaction_type": transaction_type,
+                "amount": str(amount), "transaction_date": timezone.localdate().isoformat(),
+                "channel": "bank",
+            }, format="json",
+        )
+        force_authenticate(request, user=self.user)
+        return SavingsAccountViewSet.as_view({"post": "transact"})(request, pk=account.pk)
+
+    def test_duplicate_savings_transaction_number_is_rejected_without_second_posting(self):
+        account = self.create_savings_account("DUP")
+        first = self.savings_transaction(account, "E2E-SV-DUP-001", "deposit", "200.00")
+        self.assertEqual(first.status_code, 201, first.data)
+        count_before = JournalEntry.objects.filter(
+            source_reference__startswith="savings_transaction:"
+        ).count()
+        duplicate = self.savings_transaction(account, "E2E-SV-DUP-001", "deposit", "200.00")
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertEqual(account.transactions.filter(transaction_no="E2E-SV-DUP-001").count(), 1)
+        self.assertEqual(
+            JournalEntry.objects.filter(source_reference__startswith="savings_transaction:").count(),
+            count_before,
+        )
+        self.assertEqual(account.balance, Decimal("200.00"))
+
+    def test_non_withdrawable_savings_product_rejects_withdrawal_without_posting(self):
+        account = self.create_savings_account("LOCKED", withdrawable=False)
+        deposit = self.savings_transaction(account, "E2E-SV-LOCKED-DEP", "deposit", "300.00")
+        self.assertEqual(deposit.status_code, 201, deposit.data)
+        count_before = JournalEntry.objects.filter(
+            source_reference__startswith="savings_transaction:"
+        ).count()
+        withdrawal = self.savings_transaction(
+            account, "E2E-SV-LOCKED-WD", "withdrawal", "50.00"
+        )
+        self.assertEqual(withdrawal.status_code, 400)
+        self.assertEqual(account.balance, Decimal("300.00"))
+        self.assertFalse(account.transactions.filter(
+            transaction_no="E2E-SV-LOCKED-WD"
+        ).exists())
+        self.assertEqual(
+            JournalEntry.objects.filter(source_reference__startswith="savings_transaction:").count(),
+            count_before,
+        )
+
+    def test_closed_savings_account_rejects_transaction_without_posting(self):
+        account = self.create_savings_account("CLOSED")
+        account.status = "closed"
+        account.save(update_fields=["status"])
+        before = JournalEntry.objects.count()
+        response = self.savings_transaction(account, "E2E-SV-CLOSED-001", "deposit", "100.00")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(account.transactions.filter(
+            transaction_no="E2E-SV-CLOSED-001"
+        ).exists())
+        self.assertEqual(JournalEntry.objects.count(), before)
+
