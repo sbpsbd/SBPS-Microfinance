@@ -394,3 +394,13 @@ class LoanRescheduleRequestAdmin(admin.ModelAdmin):
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
+
+
+from .models import CollectionTarget
+
+@admin.register(CollectionTarget)
+class CollectionTargetAdmin(admin.ModelAdmin):
+    list_display = ('branch','officer','period_start','period_end','loan_collection_target','savings_collection_target','member_visit_target')
+    list_filter = ('branch','period_start','period_end')
+    search_fields = ('officer__username','officer__first_name','officer__last_name')
+    readonly_fields = ('created_by','created_at','updated_at')
