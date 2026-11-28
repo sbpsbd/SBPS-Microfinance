@@ -650,3 +650,115 @@ class OpeningBalanceBatchSerializer(serializers.ModelSerializer):
             instance.lines.all().delete()
             OpeningBalanceLine.objects.bulk_create([OpeningBalanceLine(batch=instance, **line) for line in lines])
         return instance
+
+
+from .models import MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanProduct, SavingsProduct
+
+class MemberOpeningScheduleItemSerializer(serializers.Serializer):
+    due_date = serializers.DateField()
+    principal_due = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal('0.00'))
+    interest_due = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal('0.00'))
+    def validate(self, attrs):
+        if attrs['principal_due'] + attrs['interest_due'] <= 0:
+            raise serializers.ValidationError('Each schedule installment must contain a positive principal or interest amount.')
+        return attrs
+
+class MemberOpeningBalanceLineSerializer(serializers.ModelSerializer):
+    schedule = MemberOpeningScheduleItemSerializer(many=True, required=False)
+    member_no = serializers.CharField(source='member.member_no', read_only=True)
+    class Meta:
+        model = MemberOpeningBalanceLine
+        fields = ['id', 'account_type', 'member', 'member_no', 'account_no', 'loan_product', 'savings_product', 'disbursed_on', 'opened_on', 'principal_outstanding', 'interest_outstanding', 'savings_balance', 'schedule', 'loan_account', 'savings_account']
+        read_only_fields = ['id', 'member_no', 'loan_account', 'savings_account']
+    def validate(self, attrs):
+        kind = attrs.get('account_type', getattr(self.instance, 'account_type', None))
+        member = attrs.get('member', getattr(self.instance, 'member', None))
+        account_no = attrs.get('account_no', getattr(self.instance, 'account_no', ''))
+        loan_product = attrs.get('loan_product', getattr(self.instance, 'loan_product', None))
+        savings_product = attrs.get('savings_product', getattr(self.instance, 'savings_product', None))
+        principal = attrs.get('principal_outstanding', getattr(self.instance, 'principal_outstanding', Decimal('0.00')))
+        interest = attrs.get('interest_outstanding', getattr(self.instance, 'interest_outstanding', Decimal('0.00')))
+        savings = attrs.get('savings_balance', getattr(self.instance, 'savings_balance', Decimal('0.00')))
+        schedule = attrs.get('schedule', getattr(self.instance, 'schedule', []))
+        batch = self.context.get('batch') or (self.instance.batch if self.instance else None)
+        if not account_no.strip(): raise serializers.ValidationError({'account_no': 'Account number is required.'})
+        if member and (member.status != 'active' or member.approval_status != 'approved'):
+            raise serializers.ValidationError({'member': 'Only active, approved members may receive opening accounts.'})
+        if batch and member and member.branch_id != batch.branch_id:
+            raise serializers.ValidationError({'member': 'Member must belong to the batch branch.'})
+        if kind == 'loan':
+            if not loan_product or savings_product: raise serializers.ValidationError('Loan rows require only a loan product.')
+            if not loan_product.is_active: raise serializers.ValidationError({'loan_product': 'Loan product must be active.'})
+            disbursed = attrs.get('disbursed_on', getattr(self.instance, 'disbursed_on', None))
+            if not disbursed or (batch and disbursed > batch.as_of_date): raise serializers.ValidationError({'disbursed_on': 'Enter the original disbursement date on or before the opening date.'})
+            if principal <= 0 or interest < 0: raise serializers.ValidationError('Loan principal must be positive and interest cannot be negative.')
+            if not schedule: raise serializers.ValidationError({'schedule': 'Provide all remaining installment due dates and principal/interest splits.'})
+            schedule_principal = sum((item['principal_due'] for item in schedule), Decimal('0.00'))
+            schedule_interest = sum((item['interest_due'] for item in schedule), Decimal('0.00'))
+            if schedule_principal != principal or schedule_interest != interest:
+                raise serializers.ValidationError({'schedule': 'Remaining schedule principal and interest totals must exactly equal the opening outstanding amounts.'})
+            attrs['savings_product'] = None
+            attrs['savings_balance'] = Decimal('0.00')
+        elif kind == 'savings':
+            if not savings_product or loan_product: raise serializers.ValidationError('Savings rows require only a savings product.')
+            if not savings_product.is_active: raise serializers.ValidationError({'savings_product': 'Savings product must be active.'})
+            opened = attrs.get('opened_on', getattr(self.instance, 'opened_on', None))
+            if not opened or (batch and opened > batch.as_of_date): raise serializers.ValidationError({'opened_on': 'Enter the original opening date on or before the opening date.'})
+            if savings <= 0: raise serializers.ValidationError({'savings_balance': 'Savings opening balance must be positive.'})
+            if principal or interest or schedule: raise serializers.ValidationError('Savings rows cannot contain loan amounts or schedules.')
+            attrs['loan_product'] = None
+            attrs['principal_outstanding'] = Decimal('0.00')
+            attrs['interest_outstanding'] = Decimal('0.00')
+            attrs['schedule'] = []
+        else:
+            raise serializers.ValidationError({'account_type': 'Choose loan or savings.'})
+        return attrs
+
+class MemberOpeningBalanceBatchSerializer(serializers.ModelSerializer):
+    lines = MemberOpeningBalanceLineSerializer(many=True)
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    loan_principal_total = serializers.SerializerMethodField()
+    loan_interest_total = serializers.SerializerMethodField()
+    savings_total = serializers.SerializerMethodField()
+    class Meta:
+        model = MemberOpeningBalanceBatch
+        fields = ['id', 'branch', 'branch_name', 'as_of_date', 'reference', 'narration', 'status', 'lines', 'loan_principal_total', 'loan_interest_total', 'savings_total', 'created_by', 'submitted_by', 'submitted_at', 'posted_by', 'posted_at', 'reconciled_by', 'reconciled_at', 'reconciliation', 'created_at']
+        read_only_fields = ['status', 'created_by', 'submitted_by', 'submitted_at', 'posted_by', 'posted_at', 'reconciled_by', 'reconciled_at', 'reconciliation', 'created_at']
+    def get_loan_principal_total(self, obj): return sum((line.principal_outstanding for line in obj.lines.filter(account_type='loan')), Decimal('0.00'))
+    def get_loan_interest_total(self, obj): return sum((line.interest_outstanding for line in obj.lines.filter(account_type='loan')), Decimal('0.00'))
+    def get_savings_total(self, obj): return sum((line.savings_balance for line in obj.lines.filter(account_type='savings')), Decimal('0.00'))
+    def validate(self, attrs):
+        user = self.context['request'].user
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        as_of = attrs.get('as_of_date', getattr(self.instance, 'as_of_date', None))
+        assigned = staff_branch(user)
+        if assigned is False: raise serializers.ValidationError({'branch': 'An active staff profile is required.'})
+        if branch is None: raise serializers.ValidationError({'branch': 'Select a branch.'})
+        if assigned is not None and branch.pk != assigned: raise serializers.ValidationError({'branch': 'You can only manage your assigned branch.'})
+        if self.instance and self.instance.status != 'draft': raise serializers.ValidationError('Only draft batches can be edited.')
+        duplicate = MemberOpeningBalanceBatch.objects.filter(branch=branch, as_of_date=as_of)
+        if self.instance: duplicate = duplicate.exclude(pk=self.instance.pk)
+        if as_of and duplicate.exists(): raise serializers.ValidationError({'as_of_date': 'A member opening batch already exists for this branch and date.'})
+        lines = attrs.get('lines')
+        if lines is not None:
+            if not lines: raise serializers.ValidationError({'lines': 'Add at least one member loan or savings account.'})
+            nos = [line['account_no'] for line in lines]
+            if len(nos) != len(set(nos)): raise serializers.ValidationError({'lines': 'Account numbers must be unique within this batch.'})
+            for line in lines:
+                if line['member'].branch_id != branch.pk: raise serializers.ValidationError({'lines': f"Member {line['member'].member_no} does not belong to the selected branch."})
+                if line['account_type'] == 'loan' and line['disbursed_on'] > as_of: raise serializers.ValidationError({'lines': 'Loan disbursement date cannot be after the opening date.'})
+                if line['account_type'] == 'savings' and line['opened_on'] > as_of: raise serializers.ValidationError({'lines': 'Savings opening date cannot be after the opening date.'})
+        return attrs
+    def create(self, validated_data):
+        lines = validated_data.pop('lines')
+        batch = MemberOpeningBalanceBatch.objects.create(created_by=self.context['request'].user, **validated_data)
+        for line in lines: MemberOpeningBalanceLine.objects.create(batch=batch, **line)
+        return batch
+    def update(self, instance, validated_data):
+        lines = validated_data.pop('lines', None)
+        for key, value in validated_data.items(): setattr(instance, key, value)
+        instance.save()
+        if lines is not None:
+            instance.lines.all().delete()
+            for line in lines: MemberOpeningBalanceLine.objects.create(batch=instance, **line)
+        return instance
