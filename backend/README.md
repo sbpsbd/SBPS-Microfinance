@@ -186,3 +186,29 @@ Example cashier verification request:
 **Scope note:** This is a samity/day cash collection sheet, not yet a full per-member passbook/receipt print workflow or a bank/mobile-money settlement reconciliation. The report is based on the operational repayment and savings transaction records, so the API and database migrations must be applied before use.
 
 **Verification required:** generate and apply migrations, run `python manage.py check` and `python manage.py test core`, then test field-officer isolation, cashier branch isolation, duplicate sheets, submitted-sheet collection locking, and both variance calculations before live deployment.
+
+
+## Phase 7.1 – operational report API
+
+The report catalogue is available at `GET /api/reports/catalog/`. Operational reports use:
+
+`GET /api/reports/operational/{report_key}/?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD&branch_id={id}&samity_id={id}&member_id={id}`
+
+Supported report keys in this first operational pack:
+
+- `borrower-ledger` – borrower loan account position and repayment receipts/allocations in the date range.
+- `repayment-schedule` – installment schedule and paid/outstanding amounts for the date range.
+- `loan-balance`, `saving-balance`, `loan-savings-balance` – member/account balances as of the selected end date.
+- `borrower-loan-approval-list`, `pending-disburse-list` – loan application decisions and approved-but-not-disbursed applications.
+- `borrower-loan-ledger`, `member-savings-ledger` – dated transaction listings.
+- `daily-transaction-summary`, `daily-loan-collection`, `daily-saving-collection`, `daily-recoverable-recovery` – daily collection and scheduled-recovery summaries.
+- `group-ledger-loan`, `group-ledger-savings`, `loan-savings-collection-samity` – samity/member collection summaries.
+- `member-profile`, `samity-list`, `employee-list`, `paid-off-list`, `overdue-borrowers`, `member-all-loan-info`.
+
+Available common filters: `date_from`, `date_to`, `branch_id`, `samity_id`, `member_id`, `member_no`, `account_no`, and `loan_account_id`, where relevant. The API applies branch-level authorization using the signed-in staff profile. Date ranges default to the full history through today if omitted; specify dates for efficient reports.
+
+**Report definitions and limitations:** borrower and savings ledgers show records currently stored in the application; they do not reconstruct unrecorded legacy history. The overdue list currently means an unpaid/part-paid installment with a due date before today. The daily recoverable figure is the sum of scheduled installments due in the selected period; recovery is actual repayments received in that period and is not yet a collection-to-due allocation ageing calculation. The balance reports derive loan amounts from installment principal/interest paid fields and savings from posted savings transactions, not from the general ledger alone.
+
+The following requested report families are still pending and must not be treated as implemented: write-off/pre-write-off and post-write-off history; rebate and advance adjustment; DPS maturity/monthly information and interest payable; member/samity/office transfers and category transfers; savings withdrawal special/memberwise reports; account closing; zero-balance and inactive-member lists; loan classification, dual-loan and special collections; FOWise/changes/working logs; office dashboards; balance comparative and passbook/POMIS reconciliation; provision calculations; MRA/PKSF POMIS and quarterly supplementary statements; head-office consolidation; PDF/Excel export and Android report screens.
+
+**Verification status:** code and routes have been committed and statically reviewed. Django runtime checks, database migrations, report fixture tests, performance tests and regulatory reconciliation have not yet been run. Do not submit MRA/PKSF reports from this preliminary implementation. POMIS/MRA/PKSF reports need formally agreed definitions, reporting-period rules and reconciliation against the applicable current regulator templates before release.
