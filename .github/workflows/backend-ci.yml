@@ -27,7 +27,7 @@ jobs:
           --health-retries 10
     env:
       DJANGO_SETTINGS_MODULE: config.settings
-      DJANGO_SECRET_KEY: ci-only-not-for-production
+      DJANGO_SECRET_KEY: ci-only-not-for-production-automated-tests-not-a-real-secret-keep-it-long-enough
       DEBUG: "0"
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
       POSTGRES_DB: sbps_ci
