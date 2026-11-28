@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Organization, Branch, StaffProfile, AuditEvent, Samity, Member, BankStatementLine
+from .models import Organization, Branch, StaffProfile, AuditEvent, Samity, Member, BankStatementLine, WorkingAreaLog
 
 @admin.register(Organization)
 class OrganizationAdmin(admin.ModelAdmin):
@@ -223,3 +223,21 @@ class ApplicationSettingAdmin(admin.ModelAdmin):
 class FamilyGraceRuleAdmin(admin.ModelAdmin):
     list_display = ('name', 'loan_product', 'grace_days', 'is_active')
     list_filter = ('is_active',)
+
+
+@admin.register(StaffProfile)
+class StaffProfileAdmin(admin.ModelAdmin):
+    list_display = ('employee_id', 'user', 'branch', 'role', 'designation', 'employment_status', 'is_active')
+    list_filter = ('branch', 'role', 'designation', 'employment_status', 'is_active')
+    search_fields = ('employee_id', 'user__username', 'user__first_name', 'user__last_name', 'phone')
+
+
+@admin.register(WorkingAreaLog)
+class WorkingAreaLogAdmin(admin.ModelAdmin):
+    list_display = ('work_date', 'employee', 'branch', 'samity', 'area_name', 'activity', 'member_visits', 'status')
+    list_filter = ('branch', 'work_date', 'status')
+    search_fields = ('employee__username', 'area_name', 'activity', 'samity__code')
+    readonly_fields = ('employee', 'branch', 'samity', 'work_date', 'area_name', 'activity', 'start_time', 'end_time', 'member_visits', 'latitude', 'longitude', 'notes', 'status', 'reviewed_by', 'reviewed_at', 'created_at')
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
