@@ -23,3 +23,57 @@ class MemberSerializer(serializers.ModelSerializer):
         if samity and branch and samity.branch_id != branch.id:
             raise serializers.ValidationError('Member branch must match the selected samity branch.')
         return attrs
+
+
+from .models import LoanProduct, LoanApplication, LoanAccount, Installment, Repayment
+
+class LoanProductSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LoanProduct
+        fields = '__all__'
+
+class LoanApplicationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LoanApplication
+        fields = ['id','member','product','requested_amount','requested_periods','purpose','status','applied_by','reviewed_by','reviewed_at','review_note','created_at']
+        read_only_fields = ['status','applied_by','reviewed_by','reviewed_at','review_note','created_at']
+    def validate(self, attrs):
+        member = attrs.get('member')
+        product = attrs.get('product')
+        amount = attrs.get('requested_amount')
+        periods = attrs.get('requested_periods')
+        if member and member.status != 'active':
+            raise serializers.ValidationError('Only active members can apply for a loan.')
+        if product and not product.is_active:
+            raise serializers.ValidationError('This loan product is inactive.')
+        if product and amount is not None and not (product.min_amount <= amount <= product.max_amount):
+            raise serializers.ValidationError('Requested amount is outside the product limits.')
+        if product and periods is not None and not (product.min_periods <= periods <= product.max_periods):
+            raise serializers.ValidationError('Requested term is outside the product limits.')
+        if member and product and member.branch_id is None:
+            raise serializers.ValidationError('Member must be assigned to a branch.')
+        return attrs
+    def create(self, validated_data):
+        validated_data['applied_by'] = self.context['request'].user
+        return super().create(validated_data)
+
+class InstallmentSerializer(serializers.ModelSerializer):
+    outstanding = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    class Meta:
+        model = Installment
+        fields = ['id','number','due_date','principal_due','interest_due','principal_paid','interest_paid','outstanding','status']
+
+class LoanAccountSerializer(serializers.ModelSerializer):
+    installments = InstallmentSerializer(many=True, read_only=True)
+    member_name = serializers.CharField(source='application.member.full_name', read_only=True)
+    member_no = serializers.CharField(source='application.member.member_no', read_only=True)
+    class Meta:
+        model = LoanAccount
+        fields = ['id','account_no','application','member_name','member_no','principal_amount','total_interest','disbursed_on','status','installments']
+
+class RepaymentInputSerializer(serializers.Serializer):
+    receipt_no = serializers.CharField(max_length=60)
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0.01)
+    received_on = serializers.DateField()
+    payment_channel = serializers.ChoiceField(choices=['cash','bank','bkash','nagad','other'])
+    reference = serializers.CharField(max_length=100, required=False, allow_blank=True)
