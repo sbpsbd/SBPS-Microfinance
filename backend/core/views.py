@@ -608,14 +608,15 @@ class FieldCollectionSheetViewSet(viewsets.ModelViewSet):
         sheet.cash_repayment_total = repayment_total
         sheet.cash_savings_deposit_total = savings_total
         sheet.total_cash_collected = total
+        sheet.collection_variance = data_serializer.validated_data['cash_handed_over'] - total
         sheet.cash_handed_over = data_serializer.validated_data['cash_handed_over']
         sheet.notes = data_serializer.validated_data.get('notes', sheet.notes)
         sheet.status = 'submitted'
         sheet.submitted_at = timezone.now()
-        sheet.save(update_fields=['cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected', 'cash_handed_over', 'notes', 'status', 'submitted_at'])
+        sheet.save(update_fields=['cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected', 'collection_variance', 'cash_handed_over', 'notes', 'status', 'submitted_at'])
         record_audit(request.user, 'field_collection_sheet.submitted', sheet, {
             'samity_id': sheet.samity_id, 'business_date': str(sheet.business_date),
-            'total_cash_collected': str(total), 'cash_handed_over': str(sheet.cash_handed_over),
+            'total_cash_collected': str(total), 'cash_handed_over': str(sheet.cash_handed_over), 'collection_variance': str(sheet.collection_variance),
         })
         return Response(self.get_serializer(sheet).data)
 
