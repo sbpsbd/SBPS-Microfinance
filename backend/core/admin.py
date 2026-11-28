@@ -61,7 +61,7 @@ class RepaymentAllocationAdmin(admin.ModelAdmin):
     list_display = ('repayment','installment','principal_amount','interest_amount')
 
 
-from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine, AccountingSettings, TellerClose, FieldCollectionSheet
+from .models import SavingsProduct, SavingsAccount, SavingsTransaction, SavingsScheme, SavingsMaturityQuote, ChartOfAccount, JournalEntry, JournalLine, AccountingSettings, TellerClose, FieldCollectionSheet
 
 @admin.register(SavingsProduct)
 class SavingsProductAdmin(admin.ModelAdmin):
@@ -74,6 +74,24 @@ class SavingsAccountAdmin(admin.ModelAdmin):
     list_display = ('account_no','member','product','opened_on','status')
     list_filter = ('status','product')
     search_fields = ('account_no','member__member_no','member__full_name')
+
+@admin.register(SavingsScheme)
+class SavingsSchemeAdmin(admin.ModelAdmin):
+    list_display=('account','installment_amount','frequency','installment_count','start_date','annual_interest_rate','status')
+    readonly_fields=('annual_interest_rate','created_by','created_at','status')
+    def has_add_permission(self,request): return False
+    def has_change_permission(self,request,obj=None): return False
+    def has_delete_permission(self,request,obj=None): return False
+
+
+@admin.register(SavingsMaturityQuote)
+class SavingsMaturityQuoteAdmin(admin.ModelAdmin):
+    list_display=('scheme','quote_date','principal_amount','accrued_interest','maturity_amount','status')
+    readonly_fields=('scheme','quote_date','principal_amount','accrued_interest','maturity_amount','status','created_by','created_at','approved_by','approved_at','paid_by','paid_at','payout_transaction','interest_transaction')
+    def has_add_permission(self,request): return False
+    def has_change_permission(self,request,obj=None): return False
+    def has_delete_permission(self,request,obj=None): return False
+
 
 @admin.register(SavingsTransaction)
 class SavingsTransactionAdmin(admin.ModelAdmin):
@@ -120,7 +138,7 @@ class AuditEventAdmin(admin.ModelAdmin):
 
 @admin.register(AccountingSettings)
 class AccountingSettingsAdmin(admin.ModelAdmin):
-    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account','loan_advance_liability_account','loan_writeoff_expense_account')}),)
+    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account','loan_advance_liability_account','loan_writeoff_expense_account','savings_interest_expense_account')}),)
     def has_add_permission(self, request): return not AccountingSettings.objects.exists()
     def has_delete_permission(self, request, obj=None): return False
 
