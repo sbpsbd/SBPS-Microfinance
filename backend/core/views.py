@@ -936,6 +936,10 @@ class ReportCatalogView(APIView):
         return Response({
             'language_options': ['en', 'bn'],
             'filters': ['date_from', 'date_to', 'branch_id', 'samity_id', 'member_id', 'member_no', 'account_no', 'loan_account_id'],
+            'mra_preparatory_extracts': [
+                {'key': 'operational-summary', 'name_en': 'MRA MFI-DBMS Operational Summary (Preparatory)', 'name_bn': 'এমআরএ এমএফআই-ডিবিএমএস কার্যক্রমের প্রস্তুতিমূলক সারসংক্ষেপ'},
+                {'key': 'data-readiness', 'name_en': 'MRA Data Readiness and Gap Assessment', 'name_bn': 'এমআরএ তথ্য প্রস্তুতি ও ঘাটতি মূল্যায়ন'},
+            ],
             'pksf_preliminary_financial_extracts': [
                 {'key': 'pomis-4', 'name_en': 'POMIS-4 Income and Expenditure Extract', 'name_bn': 'পমিস-৪ আয়-ব্যয় তথ্য'},
                 {'key': 'pomis-5', 'name_en': 'POMIS-5 Balance Sheet Extract', 'name_bn': 'পমিস-৫ উদ্বৃত্তপত্র তথ্য'},
