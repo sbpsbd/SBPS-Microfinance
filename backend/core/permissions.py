@@ -25,7 +25,8 @@ RESOURCE_ROLES = {
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
     'JournalEntry': {'read': {'admin', 'manager', 'accountant', 'auditor'},
                      'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'},
-                     'post': {'admin', 'manager', 'accountant'}},
+                     'post': {'admin', 'manager', 'accountant'}, 'reverse': {'admin', 'accountant'}},
+    'TellerClose': {'read': {'admin', 'manager', 'accountant', 'cashier', 'auditor'}, 'create': {'admin', 'manager', 'accountant', 'cashier'}},
 }
 
 class SBPSPermission(BasePermission):
@@ -48,7 +49,7 @@ class SBPSPermission(BasePermission):
             required = 'read'
         elif action in ('approve', 'reject'):
             required = 'approve'
-        elif action in ('disburse', 'collect', 'transact', 'post'):
+        elif action in ('disburse', 'collect', 'transact', 'post', 'reverse'):
             required = action
         elif action in ('create', 'update', 'partial_update', 'destroy'):
             required = 'update' if action in ('update', 'partial_update') else action
