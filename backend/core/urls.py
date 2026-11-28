@@ -5,7 +5,7 @@ from .views import (
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
-    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationReportView, DesignationViewSet, InvestorViewSet, LoanPurposeViewSet, HolidayViewSet, ProcessConfigViewSet, ApprovalCeilingViewSet, ProductMappingViewSet, AccountMappingViewSet, ApplicationSettingViewSet, FamilyGraceRuleViewSet,
+    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationReportView, DesignationViewSet, InvestorViewSet, LoanPurposeViewSet, HolidayViewSet, ProcessConfigViewSet, ApprovalCeilingViewSet, ProductMappingViewSet, AccountMappingViewSet, ApplicationSettingViewSet, FamilyGraceRuleViewSet, OpeningBalanceBatchViewSet,
 )
 
 router = DefaultRouter()
@@ -43,6 +43,7 @@ router.register('product-mappings', ProductMappingViewSet, basename='product-map
 router.register('account-mappings', AccountMappingViewSet, basename='account-mapping')
 router.register('application-settings', ApplicationSettingViewSet, basename='application-setting')
 router.register('family-grace-rules', FamilyGraceRuleViewSet, basename='family-grace-rule')
+router.register('opening-balance-batches', OpeningBalanceBatchViewSet, basename='opening-balance-batch')
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
     path('approvals/queue/', ApprovalQueueView.as_view(), name='approval-queue'),
