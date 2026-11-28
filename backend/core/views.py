@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -322,6 +322,114 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
 
 from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry
 from .serializers import SavingsProductSerializer, SavingsAccountSerializer, SavingsPostingSerializer, ChartOfAccountSerializer, JournalEntrySerializer
+
+class LoanAdvanceReceiptViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = LoanAdvanceReceipt.objects.select_related('loan__application__member','received_by').prefetch_related('adjustments').order_by('-received_on','-created_at')
+    serializer_class = LoanAdvanceReceiptSerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['loan','received_on','payment_channel']
+    search_fields = ['receipt_no','loan__account_no','loan__application__member__member_no']
+
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='loan__application__member__branch_id')
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        loan = LoanAccount.objects.select_for_update().select_related('application__member').get(pk=data['loan'].pk)
+        if loan.status != 'active':
+            raise ValidationError({'loan':'Advance receipts require an active loan account.'})
+        if LoanAdvanceReceipt.objects.filter(receipt_no=data['receipt_no']).exists():
+            raise ValidationError({'receipt_no':'This receipt number has already been used.'})
+        if data['payment_channel'] == 'cash':
+            ensure_collection_sheet_open(request.user, loan.application.member.samity, data['received_on'])
+        receipt = LoanAdvanceReceipt.objects.create(**data, loan=loan, received_by=request.user)
+        channel_account = {'cash':'cash_account','bank':'bank_account','bkash':'mobile_money_account','nagad':'mobile_money_account','other':'other_receipts_account'}[receipt.payment_channel]
+        post_operational_journal(
+            source_reference=f'loan_advance_receipt:{receipt.pk}', voucher_no=f'LA-{receipt.pk:08d}',
+            entry_date=receipt.received_on, narration=f'Loan advance receipt {receipt.receipt_no}',
+            branch=loan.application.member.branch, actor=request.user,
+            debit_items=[(channel_account, receipt.amount)],
+            credit_items=[('loan_advance_liability_account', receipt.amount)],
+        )
+        record_audit(request.user, 'loan.advance_received', receipt, {'amount':str(receipt.amount),'loan_account':loan.account_no})
+        return Response(self.get_serializer(receipt).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def apply(self, request, pk=None):
+        receipt = LoanAdvanceReceipt.objects.select_for_update().select_related('loan__application__member').get(pk=self.get_object().pk)
+        loan = LoanAccount.objects.select_for_update().get(pk=receipt.loan_id)
+        data_serializer = LoanAdvanceApplySerializer(data=request.data)
+        data_serializer.is_valid(raise_exception=True)
+        data = data_serializer.validated_data
+        adjusted_on = data['adjusted_on']
+        if loan.status != 'active':
+            raise ValidationError({'loan':'Advance cannot be applied to a closed loan.'})
+        if adjusted_on < receipt.received_on or adjusted_on > timezone.localdate():
+            raise ValidationError({'adjusted_on':'Adjustment date must be on/after receipt and cannot be in the future.'})
+        available = receipt.amount - (receipt.adjustments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00'))
+        if data['amount'] > available:
+            raise ValidationError({'amount':f'Adjustment exceeds unapplied advance balance {money(available)}.'})
+        installments = list(Installment.objects.select_for_update().filter(
+            loan=loan, due_date__gte=adjusted_on
+        ).exclude(status='paid').order_by('due_date','number'))
+        outstanding = sum((item.outstanding for item in installments), Decimal('0.00'))
+        if data['amount'] > outstanding:
+            raise ValidationError({'amount':f'Adjustment exceeds future installment balance {money(outstanding)}.'})
+        remaining = data['amount']
+        principal_total = Decimal('0.00')
+        interest_total = Decimal('0.00')
+        created = []
+        for item in installments:
+            if remaining <= 0: break
+            interest_part = min(remaining, item.interest_due - item.interest_paid)
+            remaining -= interest_part
+            principal_part = min(remaining, item.principal_due - item.principal_paid)
+            remaining -= principal_part
+            if not interest_part and not principal_part: continue
+            item.interest_paid += interest_part
+            item.principal_paid += principal_part
+            item.status = 'paid' if item.outstanding == 0 else 'partial'
+            item.save(update_fields=['interest_paid','principal_paid','status'])
+            amount = interest_part + principal_part
+            adjustment = LoanAdvanceAdjustment.objects.create(
+                receipt=receipt, installment=item, amount=amount,
+                principal_amount=principal_part, interest_amount=interest_part,
+                adjusted_on=adjusted_on, created_by=request.user,
+            )
+            created.append(adjustment)
+            principal_total += principal_part
+            interest_total += interest_part
+        if remaining != 0:
+            raise ValidationError('The advance could not be fully allocated. No changes were saved.')
+        count = LoanAdvanceAdjustment.objects.filter(receipt=receipt).count()
+        post_operational_journal(
+            source_reference=f'loan_advance_apply:{receipt.pk}:{count}',
+            voucher_no=f'LAA-{receipt.pk:06d}-{count:04d}',
+            entry_date=adjusted_on, narration=f'Apply loan advance {receipt.receipt_no}',
+            branch=loan.application.member.branch, actor=request.user,
+            debit_items=[('loan_advance_liability_account', data['amount'])],
+            credit_items=([('loan_receivable_account', principal_total)] if principal_total else []) + ([('loan_interest_income_account', interest_total)] if interest_total else []),
+        )
+        if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
+            loan.status = 'closed'
+            loan.save(update_fields=['status'])
+        record_audit(request.user, 'loan.advance_applied', receipt, {
+            'amount':str(data['amount']), 'adjusted_on':adjusted_on.isoformat(),
+            'principal':str(principal_total), 'interest':str(interest_total),
+            'adjustment_ids':[item.pk for item in created],
+        })
+        receipt.refresh_from_db()
+        return Response({
+            'receipt_no':receipt.receipt_no, 'applied_amount':data['amount'],
+            'available_balance':receipt.available_balance,
+            'principal_applied':principal_total, 'interest_applied':interest_total,
+            'allocations':[{'installment':item.installment.number,'amount':item.amount,'principal':item.principal_amount,'interest':item.interest_amount} for item in created],
+        }, status=status.HTTP_200_OK)
+
 
 class SavingsProductViewSet(viewsets.ModelViewSet):
     queryset = SavingsProduct.objects.order_by('name')
