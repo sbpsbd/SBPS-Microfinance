@@ -1489,6 +1489,7 @@ class ReportCatalogView(APIView):
                 {'key': 'samity-list', 'name_en': 'Samity List Report', 'name_bn': 'সমিতি তালিকা', 'frequency': 'as_of'},
                 {'key': 'employee-list', 'name_en': 'Employee List Report', 'name_bn': 'কর্মচারী তালিকা', 'frequency': 'as_of'},
                 {'key': 'paid-off-list', 'name_en': 'Paid Off List', 'name_bn': 'সম্পূর্ণ পরিশোধ তালিকা', 'frequency': 'as_of'},
+                {'key': 'recovery-performance', 'name_en': 'Recovery and Field Officer Performance', 'name_bn': 'ঋণ আদায় ও মাঠকর্মীর কর্মদক্ষতা', 'frequency': 'date_range'},
                 {'key': 'overdue-borrowers', 'name_en': 'Overdue Borrower List', 'name_bn': 'বকেয়া ঋণগ্রহীতা তালিকা', 'frequency': 'as_of'},
                 {'key': 'pending-disburse-list', 'name_en': 'Pending Disburse List', 'name_bn': 'অর্থ বিতরণ অপেক্ষমাণ তালিকা', 'frequency': 'as_of'},
                 {'key': 'member-all-loan-info', 'name_en': 'Member All Loan Information', 'name_bn': 'সদস্যের সকল ঋণ তথ্য', 'frequency': 'as_of'},
@@ -2683,7 +2684,7 @@ class RecoveryPerformanceReportView(APIView):
         repayment_totals = {x['received_by_id']:x for x in repayments}
         savings_totals = {x['received_by_id']:x for x in savings}
         followups = RecoveryFollowUp.objects.filter(follow_up_date__range=(date_from,date_to),officer_id__in=officers.keys())
-        followup_totals = {x['officer_id']:x for x in followups.values('officer_id').annotate(count=Count('id'),promises=Count('id',filter=Q(outcome='promise_to_pay')),promise_amount=Sum('promise_amount'))}
+        followup_totals = {x['officer_id']:x for x in followups.values('officer_id').annotate(count=Count('id'),visits=Count('id',filter=Q(method='visit')),promises=Count('id',filter=Q(outcome='promise_to_pay')),promise_amount=Sum('promise_amount'))}
         targets = CollectionTarget.objects.filter(period_start__lte=date_to,period_end__gte=date_from)
         if branch_id is not None:
             targets = targets.filter(branch_id=branch_id)
@@ -2714,7 +2715,7 @@ class RecoveryPerformanceReportView(APIView):
                 'loan_target_achievement_percent':(loan_actual*Decimal('100')/loan_target).quantize(Decimal('0.01')) if loan_target else None,
                 'savings_collection_target':savings_target,'savings_collection_actual':savings_actual,
                 'savings_target_achievement_percent':(savings_actual*Decimal('100')/savings_target).quantize(Decimal('0.01')) if savings_target else None,
-                'member_visit_target':visit_target,'member_visits_completed':follow.get('count',0),
+                'member_visit_target':visit_target,'member_visits_completed':follow.get('visits',0),'follow_ups_completed':follow.get('count',0),
                 'payment_promises':follow.get('promises',0),'promised_amount':follow.get('promise_amount') or Decimal('0.00'),
                 'loan_receipt_count':repayment_totals.get(uid,{}).get('count',0),'savings_deposit_count':savings_totals.get(uid,{}).get('count',0),
                 'target_periods':target.get('target_periods',[]),
