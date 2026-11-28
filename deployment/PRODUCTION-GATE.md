@@ -1,18 +1,18 @@
 # Production deployment gate
 
-This file describes a **deployment candidate topology**, not certification that the application is production-ready. Complete the checks below before handling real member data or money.
+This file describes a **branch-local deployment candidate**, not certification that the application is production-ready. The production and image-only offline Compose files, static web image, LAN HTTPS reverse proxy, TLS provisioning script, and image export/install scripts are now present; they still require a real Windows/LAN acceptance run. Complete the checks below before handling real member data or money.
 
 ## Required secrets and host configuration
 
 1. Copy `.env.example` to `.env`; set a unique random `DJANGO_SECRET_KEY` (at least 50 characters), strong unique `POSTGRES_PASSWORD`, `DEBUG=0`, exact `DJANGO_ALLOWED_HOSTS`, and `DJANGO_CSRF_TRUSTED_ORIGINS=https://your-domain.example`.
-2. Set `SECURE_SSL_REDIRECT=1`. Terminate TLS at a maintained reverse proxy and forward `X-Forwarded-Proto: https`. The API service is internal-only in the production compose file; configure the reverse proxy on the same private Docker network before starting.
+2. Set `SECURE_SSL_REDIRECT=1`, `LAN_BIND_IP` to the server's fixed LAN address, and `SBPS_RELEASE` to the image tag. Generate a unique branch TLS certificate with `deployment/create-local-tls.ps1`; install its CA certificate on trusted LAN clients. The API, database and web containers share an internal-only Docker network; only the HTTP-to-HTTPS reverse proxy is published on the configured LAN interface.
 3. Keep `.env` out of source control. Never publish PostgreSQL port 5432 or Django's port 8000 directly to the internet.
 
 ## Production compose commands
 
 ```powershell
-docker compose -f docker-compose.production.yml build
-docker compose -f docker-compose.production.yml run --rm api python manage.py check --deploy
+docker compose --env-file .env -f docker-compose.production.yml build api web
+docker compose --env-file .env -f docker-compose.production.yml run --rm api python manage.py check --deploy
 docker compose -f docker-compose.production.yml run --rm api python manage.py migrate --noinput
 docker compose -f docker-compose.production.yml run --rm api python manage.py collectstatic --noinput
 docker compose -f docker-compose.production.yml up -d
@@ -51,3 +51,22 @@ docker compose -f docker-compose.production.yml start api
 ```
 
 The restore script verifies the SHA-256 sidecar when present and requires typing `RESTORE`. It is destructive. Test restore on an isolated staging database first, then reconcile member balances, loan balances, savings balances, cash/bank totals and trial balance before reopening service. These scripts do not encrypt backups or upload them off-site; configure that separately.
+
+
+## Offline image bundle
+
+On a connected staging PC, create a branch-specific TLS identity, configure a non-secret staging `.env`, then run:
+
+```powershell
+.\deployment\export-offline-bundle.ps1 -Release pilot-candidate
+```
+
+This builds the API/web images, pulls PostgreSQL and Nginx base images, exports all four images to a tar archive, records a SHA-256 checksum, and packages the image-only Compose file and installer. Transfer the ZIP to the branch server with approved removable media. On the server, create a branch-specific `.env`, place only the server certificate/key in `certs\server`, then run:
+
+```powershell
+.\deployment\install-offline-bundle.ps1 -Release pilot-candidate
+```
+
+The installer verifies the image archive checksum, loads the images, migrates the database, collects static files and starts the stack without a source build or image pull. Do not copy the CA private key into the runtime bundle. The first administrator and staff accounts must be created individually.
+
+**Not yet demonstrated:** Windows Docker host behavior, CA trust on target browsers, LAN firewall/VLAN isolation, reboot recovery, backup restore, WAN-disconnected acceptance, or operational monitoring. These remain mandatory pilot gates.
