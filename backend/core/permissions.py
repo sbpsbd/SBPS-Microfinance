@@ -54,6 +54,8 @@ class SBPSPermission(BasePermission):
         else:
             required = 'read'
 
+        if resource in ('JournalEntry', 'ChartOfAccount') and profile.branch_id is not None:
+            return False  # Ledger has no branch dimension yet; deny branch-level access until modeled.
         if resource:
             allowed = RESOURCE_ROLES.get(resource, {})
             return role in allowed.get(required, set())
@@ -62,7 +64,7 @@ class SBPSPermission(BasePermission):
         if view.__class__.__name__ in ('ApprovalQueueView',):
             return request.method in SAFE_METHODS and role in {'admin', 'manager', 'accountant'}
         if view.__class__.__name__.endswith('ReportView'):
-            return role in {'admin', 'manager', 'accountant', 'auditor'} if required == 'read' else False
+            return profile.branch_id is None and role in {'admin', 'manager', 'accountant', 'auditor'} if required == 'read' else False
         return required == 'read' and role in {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}
 
 
