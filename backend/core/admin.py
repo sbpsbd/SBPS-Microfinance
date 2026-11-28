@@ -120,7 +120,7 @@ class AuditEventAdmin(admin.ModelAdmin):
 
 @admin.register(AccountingSettings)
 class AccountingSettingsAdmin(admin.ModelAdmin):
-    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account','loan_advance_liability_account')}),)
+    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account','loan_advance_liability_account','loan_writeoff_expense_account')}),)
     def has_add_permission(self, request): return not AccountingSettings.objects.exists()
     def has_delete_permission(self, request, obj=None): return False
 
@@ -327,6 +327,38 @@ class LoanAdvanceReceiptAdmin(admin.ModelAdmin):
     search_fields = ('receipt_no','loan__account_no','loan__application__member__member_no')
     readonly_fields = ('loan','receipt_no','amount','received_on','payment_channel','reference','received_by','created_at')
     inlines = [LoanAdvanceAdjustmentInline]
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
+
+from .models import LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation
+
+class LoanRebateAllocationInline(admin.TabularInline):
+    model = LoanRebateAllocation
+    extra = 0
+    can_delete = False
+    readonly_fields = ('installment','amount','created_at')
+
+@admin.register(LoanRebate)
+class LoanRebateAdmin(admin.ModelAdmin):
+    list_display = ('reference','loan','amount','status','requested_by','approved_by','effective_on')
+    readonly_fields = tuple(field.name for field in LoanRebate._meta.fields)
+    inlines = [LoanRebateAllocationInline]
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
+
+class LoanWriteOffAllocationInline(admin.TabularInline):
+    model = LoanWriteOffAllocation
+    extra = 0
+    can_delete = False
+    readonly_fields = ('installment','principal_amount','created_at')
+
+@admin.register(LoanWriteOff)
+class LoanWriteOffAdmin(admin.ModelAdmin):
+    list_display = ('reference','loan','principal_amount','status','requested_by','approved_by','effective_on')
+    readonly_fields = tuple(field.name for field in LoanWriteOff._meta.fields)
+    inlines = [LoanWriteOffAllocationInline]
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
