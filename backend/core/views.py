@@ -936,6 +936,11 @@ class ReportCatalogView(APIView):
         return Response({
             'language_options': ['en', 'bn'],
             'filters': ['date_from', 'date_to', 'branch_id', 'samity_id', 'member_id', 'member_no', 'account_no', 'loan_account_id'],
+            'pksf_preliminary_extracts': [
+                {'key': 'pomis-1', 'name_en': 'PKSF POMIS-1 Savings Data Extract', 'name_bn': 'পিকেএসএফ পমিস-১ সঞ্চয় তথ্য'},
+                {'key': 'pomis-2', 'name_en': 'PKSF POMIS-2 Loan Data Extract', 'name_bn': 'পিকেএসএফ পমিস-২ ঋণ তথ্য'},
+                {'key': 'pomis-3', 'name_en': 'PKSF POMIS-3 Overdue Ageing Extract', 'name_bn': 'পিকেএসএফ পমিস-৩ বকেয়া শ্রেণিবিন্যাস'},
+            ],
             'reports': [
                 {'key': 'borrower-ledger', 'name_en': 'Borrower Ledger', 'name_bn': 'ঋণগ্রহীতার খতিয়ান', 'frequency': 'date_range'},
                 {'key': 'repayment-schedule', 'name_en': 'Repayment Schedule Report', 'name_bn': 'কিস্তি সূচি প্রতিবেদন', 'frequency': 'date_range'},
@@ -964,7 +969,7 @@ class ReportCatalogView(APIView):
                 'writeoff-and-prewriteoff', 'rebate-list', 'advance-adjustment',
                 'dps-monthly-information', 'category-transfer', 'member-transfer',
                 'inactive-member-list', 'account-close-information', 'mra-pomis',
-                'pksf-pomis', 'quarterly-supplementary', 'office-dashboard',
+                'pksf-pomis-4-6', 'quarterly-supplementary', 'office-dashboard',
                 'working-log', 'balance-comparative', 'provision-calculation',
                 'head-office-consolidation', 'pdf-excel-export',
             ],
