@@ -95,3 +95,14 @@ StaffProfile.objects.update_or_create(user=user, defaults={'branch': branch, 'ro
 - Explicit approval actions remain `/api/loan-applications/{id}/approve/` and `/api/journal-entries/{id}/post/`; maker-checker checks apply to loan applicant/reviewer and journal creator/poster.
 
 **Important:** The audit middleware logs metadata after a response; it is not a tamper-proof external audit store. Django superusers bypass API role checks. This stage still requires runtime migration, integration tests and security review before production.
+
+
+## Phase 6.3 – branch-aware general ledger
+
+- Journal vouchers now carry a branch reference; journal list/detail access is filtered to the staff member’s assigned branch.
+- Branch staff create journals only for their assigned branch. Organization-wide staff must select a branch (superusers may create unassigned legacy/system entries).
+- Trial balance, income/expenditure, balance sheet, account ledger and cashbook accept an optional `branch_id`. Branch-assigned users are always restricted to their own branch; organization-wide authorized users may select a branch or omit it for consolidated reporting.
+- The chart of accounts remains organization-wide and shared. Branch staff cannot administer or browse the chart of accounts.
+- Existing journal entries remain nullable at the database level for backward-compatible migration. Review and assign a branch to historical entries before relying on branch reports; unassigned entries are excluded from a branch-specific report.
+
+**Migration and validation required:** run `python manage.py makemigrations core`, `python manage.py migrate`, and `python manage.py check`; add tests for branch isolation and consolidated totals. This change has not been runtime-tested and must not be used with live financial data until migration, tests and security review are complete.
