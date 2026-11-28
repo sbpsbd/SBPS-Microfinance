@@ -152,3 +152,74 @@ class BankStatementLineAdmin(admin.ModelAdmin):
     list_filter = ('branch', 'bank_account', 'transaction_date')
     search_fields = ('external_reference', 'description')
     readonly_fields = ('matched_journal_line', 'matched_by', 'matched_at', 'created_by', 'created_at')
+
+
+from .models import (
+    Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling,
+    ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule,
+)
+
+@admin.register(Designation)
+class DesignationAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'is_active')
+    list_filter = ('is_active',)
+    search_fields = ('code', 'name')
+
+
+@admin.register(Investor)
+class InvestorAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'investor_type', 'opening_investment', 'status')
+    list_filter = ('investor_type', 'status')
+    search_fields = ('code', 'name', 'phone')
+
+
+@admin.register(LoanPurpose)
+class LoanPurposeAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'is_active')
+    list_filter = ('is_active',)
+    search_fields = ('code', 'name')
+
+
+@admin.register(Holiday)
+class HolidayAdmin(admin.ModelAdmin):
+    list_display = ('holiday_date', 'name', 'holiday_type', 'branch', 'repeats_annually', 'is_active')
+    list_filter = ('holiday_type', 'branch', 'is_active')
+    search_fields = ('name',)
+
+
+@admin.register(ProcessConfig)
+class ProcessConfigAdmin(admin.ModelAdmin):
+    list_display = ('key', 'name', 'is_active', 'updated_at')
+    list_filter = ('is_active',)
+    search_fields = ('key', 'name')
+
+
+@admin.register(ApprovalCeiling)
+class ApprovalCeilingAdmin(admin.ModelAdmin):
+    list_display = ('role', 'designation', 'loan_product', 'maximum_amount', 'requires_second_approval', 'is_active')
+    list_filter = ('role', 'is_active')
+
+
+@admin.register(ProductMapping)
+class ProductMappingAdmin(admin.ModelAdmin):
+    list_display = ('loan_product', 'purpose', 'designation', 'is_active')
+    list_filter = ('purpose', 'is_active')
+
+
+@admin.register(AccountMapping)
+class AccountMappingAdmin(admin.ModelAdmin):
+    list_display = ('key', 'name', 'loan_product', 'savings_product', 'debit_account', 'credit_account', 'is_active')
+    list_filter = ('is_active',)
+
+
+@admin.register(ApplicationSetting)
+class ApplicationSettingAdmin(admin.ModelAdmin):
+    list_display = ('key', 'is_public', 'updated_at')
+    list_filter = ('is_public',)
+    search_fields = ('key',)
+
+
+@admin.register(FamilyGraceRule)
+class FamilyGraceRuleAdmin(admin.ModelAdmin):
+    list_display = ('name', 'loan_product', 'grace_days', 'is_active')
+    list_filter = ('is_active',)
