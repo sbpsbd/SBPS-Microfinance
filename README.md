@@ -137,3 +137,11 @@ This import creates **subledger records only** and deliberately does not create 
 - `/api/loan-writeoffs/`: create a pending principal write-off request. Approval allocates against unpaid scheduled principal, oldest due installment first, and posts debit to the configured `loan_writeoff_expense_account` and credit to `loan_receivable_account`. Configure an active **Expense** chart-of-account for the write-off mapping before approval.
 - Both workflows are branch-scoped, immutable after creation, maker-checker controlled, and record approval/rejection identities, timestamps, reason, allocations and audit events. Write-off is principal-only; unpaid interest concession is handled by the separate rebate workflow.
 - These are subledger schedule adjustments, not regulator-specific MRA write-off classifications. Confirm policy, provisioning, and reporting treatment with SBPS's accountant before production use.
+
+
+## Phase 12.5 — repayment and savings transaction reversals
+
+- `POST /api/loan-accounts/{id}/reverse_repayment/` requires `repayment_id` and a reason. It reverses the original repayment allocations against the same installments, reopens a loan that had been closed by the receipt, and posts an opposite journal dated on the reversal day.
+- `POST /api/savings-accounts/{id}/reverse_transaction/` requires `transaction_id` and a reason. It creates a compensating savings transaction and an opposite posted journal; reversing a deposit is blocked if it would breach the current available or minimum balance.
+- Only administrators and accountants may perform reversals. The original receipt/transaction creator cannot reverse their own transaction. Original transactions remain immutable; each can be reversed only once, and reversal records are retained read-only in Django Admin.
+- Reversals are posted on the current business date; the original transaction and original journal remain unchanged. Review the resulting receipt and daily cash/bank reconciliation as part of the correction process.
