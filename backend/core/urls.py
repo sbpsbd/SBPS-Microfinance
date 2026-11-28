@@ -5,7 +5,7 @@ from .views import (
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
-    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView,
+    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationSummaryView,
 )
 
 router = DefaultRouter()
@@ -25,6 +25,7 @@ router.register('field-collection-sheets', FieldCollectionSheetViewSet, basename
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
     path('approvals/queue/', ApprovalQueueView.as_view(), name='approval-queue'),
+    path('reports/bank-reconciliation/', BankReconciliationSummaryView.as_view(), name='bank-reconciliation-summary'),
     path('reports/mra/<slug:report_key>/', MRADataReportView.as_view(), name='mra-data-report'),
     path('reports/pksf-financial/<slug:report_key>/', PKSFFinancialReportView.as_view(), name='pksf-financial-report'),
     path('reports/pksf/<slug:report_key>/', PKSFDataReportView.as_view(), name='pksf-data-report'),
