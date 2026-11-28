@@ -243,9 +243,9 @@ class BankReconciliationTests(TestCase):
     def setUp(self):
         self.factory = APIRequestFactory()
         self.accountant = get_user_model().objects.create_user(username='bank-accountant')
-        StaffProfile.objects.create(user=self.accountant, role='accountant', branch=None)
         organization = Organization.objects.create(name='Bank Test Org', short_name='BANK')
         self.branch = Branch.objects.create(organization=organization, name='Bank Branch', code='BNK')
+        StaffProfile.objects.create(user=self.accountant, role='accountant', branch=self.branch)
         self.bank = ChartOfAccount.objects.create(code='BNK100', name='Bank', account_type='asset')
         self.offset = ChartOfAccount.objects.create(code='BNK200', name='Loan Receivable', account_type='asset')
         entry = JournalEntry.objects.create(
