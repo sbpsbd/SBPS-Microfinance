@@ -222,6 +222,7 @@ class JournalEntry(models.Model):
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='journal_entries', null=True, blank=True)
     voucher_no = models.CharField(max_length=60, unique=True)
     source_reference = models.CharField(max_length=120, unique=True, null=True, blank=True)
+    reversal_of = models.OneToOneField('self', on_delete=models.PROTECT, null=True, blank=True, related_name='reversal_entry')
     entry_date = models.DateField()
     narration = models.TextField()
     status = models.CharField(max_length=10, choices=STATUSES, default='draft')
