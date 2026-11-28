@@ -129,3 +129,57 @@ class Phase65ControlTests(TestCase):
         close = TellerClose.objects.get(branch=self.branch, business_date=date(2026, 11, 28))
         self.assertEqual(close.expected_balance, Decimal('1200.00'))
         self.assertEqual(close.variance, Decimal('-50.00'))
+
+
+from rest_framework.test import APIRequestFactory, force_authenticate
+from django.utils import timezone
+from .models import FieldCollectionSheet, StaffProfile, Samity, Member, SavingsProduct, SavingsAccount, SavingsTransaction
+from .views import FieldCollectionSheetViewSet, ensure_collection_sheet_open
+
+
+class FieldCollectionWorkflowTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        User = get_user_model()
+        self.officer = User.objects.create_user(username='collection-officer')
+        self.cashier = User.objects.create_user(username='collection-cashier')
+        organization = Organization.objects.create(name='Collection Test Org', short_name='COL')
+        self.branch = Branch.objects.create(organization=organization, name='Collection Branch', code='COL')
+        StaffProfile.objects.create(user=self.officer, role='field_officer', branch=self.branch)
+        StaffProfile.objects.create(user=self.cashier, role='cashier', branch=self.branch)
+        self.samity = Samity.objects.create(branch=self.branch, code='COL-S1', name='Collection Samity')
+        member = Member.objects.create(branch=self.branch, samity=self.samity, member_no='COL-M1', full_name='Test Member')
+        product = SavingsProduct.objects.create(name='Collection Savings', code='COL-SAV')
+        account = SavingsAccount.objects.create(member=member, product=product, account_no='COL-A1', opened_on=timezone.localdate())
+        self.business_date = timezone.localdate()
+        SavingsTransaction.objects.create(
+            account=account, transaction_no='COL-TXN-1', transaction_type='deposit',
+            amount=Decimal('100.00'), transaction_date=self.business_date, channel='cash', received_by=self.officer,
+        )
+        self.sheet = FieldCollectionSheet.objects.create(
+            branch=self.branch, samity=self.samity, business_date=self.business_date, field_officer=self.officer,
+        )
+
+    def test_submit_totals_cash_savings_and_cashier_verifies_handover(self):
+        request = self.factory.post('/api/field-collection-sheets/1/submit/', {'cash_handed_over': '110.00'}, format='json')
+        force_authenticate(request, user=self.officer)
+        response = FieldCollectionSheetViewSet.as_view({'post': 'submit'})(request, pk=self.sheet.pk)
+        self.assertEqual(response.status_code, 200)
+        self.sheet.refresh_from_db()
+        self.assertEqual(self.sheet.total_cash_collected, Decimal('100.00'))
+        self.assertEqual(self.sheet.collection_variance, Decimal('10.00'))
+        self.assertEqual(self.sheet.status, 'submitted')
+
+        request = self.factory.post('/api/field-collection-sheets/1/verify/', {'cash_received': '105.00'}, format='json')
+        force_authenticate(request, user=self.cashier)
+        response = FieldCollectionSheetViewSet.as_view({'post': 'verify'})(request, pk=self.sheet.pk)
+        self.assertEqual(response.status_code, 200)
+        self.sheet.refresh_from_db()
+        self.assertEqual(self.sheet.handover_variance, Decimal('-5.00'))
+        self.assertEqual(self.sheet.status, 'verified')
+
+    def test_submitted_sheet_locks_later_cash_collection(self):
+        self.sheet.status = 'submitted'
+        self.sheet.save(update_fields=['status'])
+        with self.assertRaises(ValidationError):
+            ensure_collection_sheet_open(self.officer, self.samity, self.business_date)
