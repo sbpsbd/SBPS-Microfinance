@@ -1532,7 +1532,7 @@ class MRADataReportView(APIView):
         raise ValidationError({'report_key': 'Supported MRA extracts: operational-summary, data-readiness.'})
 
 
-class BankReconciliationSummaryView(APIView):
+class BankReconciliationReportView(APIView):
     """Read-only branch-scoped bank statement and unmatched GL movement summary."""
     permission_classes = [SBPSPermission]
 
