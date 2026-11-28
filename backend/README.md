@@ -45,7 +45,7 @@ Create a draft journal, then post it using the `post` action. Posting requires a
 
 ## Important limitations
 
-This is development code and has not yet been run or independently tested. Savings deposits/withdrawals and loan disbursements/repayments are **not automatically posted to the general ledger**. There is no cashbook/bankbook, bank reconciliation, teller close, reversal workflow, automated savings-interest accrual, trial balance, or financial statements yet. Do not use this code for live member data or real money.
+This is development code and has not yet been run or independently tested. Phase 6.4 adds automatic journals for loan disbursements, loan repayments and savings deposits/withdrawals, provided accounting mappings are configured. Cashbook/bankbook and basic financial reports are available from posted journals. Bank reconciliation, teller close, reversal workflow, automated savings-interest accrual and production verification remain outstanding. Do not use this code for live member data or real money.
 
 Basic authenticated-user permissions are in place, but branch-scoped access, fine-grained role permissions, full maker-checker enforcement, immutable audit trails, MFA, idempotency protection, and production security hardening are outstanding. Do not expose this API publicly.
 
@@ -58,7 +58,7 @@ Basic authenticated-user permissions are in place, but branch-scoped access, fin
 - `GET /api/reports/account-ledger/?account_id=1&date_from=2025-07-01&date_to=2026-06-30`: selected account's posted journal movements and running debit-minus-credit balance.
 - `GET /api/reports/cashbook/?account_id=1&date_from=2025-07-01&date_to=2026-06-30`: same ledger view for a cash or bank account selected from the chart of accounts.
 
-The trial balance and balance sheet use cumulative posted journal entries through `date_to`. The income/expenditure report and ledger/cashbook use the requested date range. Draft journals and operational loan/savings transactions are excluded until they are posted through a controlled accounting integration.
+The trial balance and balance sheet use cumulative posted journal entries through `date_to`. The income/expenditure report and ledger/cashbook use the requested date range. Draft journals are excluded. Loan and savings transactions created through the operational APIs now create posted journals automatically when valid accounting mappings have been configured.
 
 ## Reporting limitations
 
