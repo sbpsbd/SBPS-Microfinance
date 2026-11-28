@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -1605,3 +1605,68 @@ class BankReconciliationReportView(APIView):
             'bank_accounts': results,
             'warning': 'This is an operational matching summary, not a bank confirmation or audited reconciliation. Investigate timing differences, fees and omitted statement rows before sign-off.',
         })
+
+
+class SetupMasterViewSet(viewsets.ModelViewSet):
+    """Audited setup maintenance; configuration records are deactivated, not deleted."""
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+
+    def perform_create(self, serializer):
+        obj = serializer.save()
+        record_audit(self.request.user, 'setup.created', obj, {'model': obj.__class__.__name__})
+
+    def perform_update(self, serializer):
+        obj = serializer.save()
+        record_audit(self.request.user, 'setup.updated', obj, {'model': obj.__class__.__name__})
+
+
+class DesignationViewSet(SetupMasterViewSet):
+    queryset = Designation.objects.all().order_by('code')
+    serializer_class = DesignationSerializer
+
+
+class InvestorViewSet(SetupMasterViewSet):
+    queryset = Investor.objects.all().order_by('code')
+    serializer_class = InvestorSerializer
+
+
+class LoanPurposeViewSet(SetupMasterViewSet):
+    queryset = LoanPurpose.objects.all().order_by('code')
+    serializer_class = LoanPurposeSerializer
+
+
+class HolidayViewSet(SetupMasterViewSet):
+    queryset = Holiday.objects.select_related('branch').all()
+    serializer_class = HolidaySerializer
+    filterset_fields = ['holiday_date', 'holiday_type', 'branch', 'is_active']
+
+
+class ProcessConfigViewSet(SetupMasterViewSet):
+    queryset = ProcessConfig.objects.all().order_by('key')
+    serializer_class = ProcessConfigSerializer
+
+
+class ApprovalCeilingViewSet(SetupMasterViewSet):
+    queryset = ApprovalCeiling.objects.select_related('designation', 'loan_product').all()
+    serializer_class = ApprovalCeilingSerializer
+
+
+class ProductMappingViewSet(SetupMasterViewSet):
+    queryset = ProductMapping.objects.select_related('loan_product', 'purpose', 'designation').all()
+    serializer_class = ProductMappingSerializer
+
+
+class AccountMappingViewSet(SetupMasterViewSet):
+    queryset = AccountMapping.objects.select_related('loan_product', 'savings_product', 'debit_account', 'credit_account').all()
+    serializer_class = AccountMappingSerializer
+
+
+class ApplicationSettingViewSet(SetupMasterViewSet):
+    queryset = ApplicationSetting.objects.all().order_by('key')
+    serializer_class = ApplicationSettingSerializer
+
+
+class FamilyGraceRuleViewSet(SetupMasterViewSet):
+    queryset = FamilyGraceRule.objects.select_related('loan_product').all()
+    serializer_class = FamilyGraceRuleSerializer
