@@ -2,6 +2,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -13,7 +14,7 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsTransaction
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine
 from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer
 
 CENT = Decimal('0.01')
@@ -1372,7 +1373,7 @@ class MRADataReportView(APIView):
                         principal_left = max(installment.principal_due - installment.principal_paid, Decimal('0.00'))
                         interest_left = max(installment.interest_due - installment.interest_paid, Decimal('0.00'))
                         principal_outstanding += principal_left
-                        if installment.due_date <= date_to and (principal_left + interest_left) > 0:
+                        if installment.due_date < date_to and (principal_left + interest_left) > 0:
                             overdue_principal += principal_left
                             overdue_interest += interest_left
                 savings_balance = Decimal('0.00')
