@@ -3008,3 +3008,125 @@ class LoanProvisioningView(APIView):
 
     def _run_data(self,run):
         return {'id':run.id,'policy_id':run.policy_id,'policy_reference':run.policy.reference,'branch_id':run.branch_id,'as_of':run.as_of,'status':run.status,'loan_count':run.loan_count,'principal_outstanding':run.principal_outstanding,'required_provision':run.required_provision,'created_by':run.created_by_id,'created_at':run.created_at,'lines':[{'loan_id':x.loan_id,'account_no':x.account_no,'member_no':x.member_no,'member_name':x.member_name,'days_past_due':x.days_past_due,'risk_band':x.risk_band,'rate_percent':x.rate_percent,'principal_outstanding':x.principal_outstanding,'interest_outstanding':x.interest_outstanding,'provision_amount':x.provision_amount} for x in run.lines.all()]}
+
+
+class LoanInsuranceView(APIView):
+    """Insurance products, loan cover enrolments and maker-checker claim workflow."""
+    permission_classes = [IsAuthenticated]
+
+    def _role(self,user):
+        if user.is_superuser: return 'admin'
+        profile=getattr(user,'staffprofile',None)
+        return profile.role if profile and profile.is_active else None
+
+    def _branch(self,user):
+        if user.is_superuser: return None
+        profile=getattr(user,'staffprofile',None)
+        if not profile or not profile.is_active: return False
+        if profile.branch_id is None and profile.role not in ('admin','manager'): return False
+        return profile.branch_id
+
+    def _allowed(self,user,loan):
+        branch=self._branch(user)
+        return branch is None or (branch is not False and loan.application.member.branch_id == branch)
+
+    def get(self,request,resource,record_id=None):
+        from .models import LoanInsuranceProduct, LoanInsuranceEnrollment, LoanInsuranceClaim
+        role=self._role(request.user)
+        if role not in {'admin','manager','accountant','auditor','field_officer'}:
+            return Response({'detail':'Not permitted.'},status=403)
+        if resource=='products':
+            qs=LoanInsuranceProduct.objects.all()
+            if role not in {'admin','accountant'}: qs=qs.filter(active=True)
+            return Response([{'id':x.id,'code':x.code,'name':x.name,'provider_name':x.provider_name,'coverage_amount':x.coverage_amount,'premium_amount':x.premium_amount,'description':x.description,'active':x.active} for x in qs])
+        if resource=='enrollments':
+            qs=LoanInsuranceEnrollment.objects.select_related('loan__application__member','product')
+            branch=self._branch(request.user)
+            if branch is False: return Response({'detail':'Not permitted.'},status=403)
+            if branch is not None: qs=qs.filter(loan__application__member__branch_id=branch)
+            return Response([{'id':x.id,'loan_id':x.loan_id,'account_no':x.loan.account_no,'member_no':x.loan.application.member.member_no,'product_id':x.product_id,'policy_number':x.policy_number,'coverage_amount':x.coverage_amount,'premium_amount':x.premium_amount,'start_date':x.start_date,'end_date':x.end_date,'status':x.status} for x in qs])
+        if resource=='claims':
+            qs=LoanInsuranceClaim.objects.select_related('enrollment__loan__application__member')
+            branch=self._branch(request.user)
+            if branch is False: return Response({'detail':'Not permitted.'},status=403)
+            if branch is not None: qs=qs.filter(enrollment__loan__application__member__branch_id=branch)
+            if record_id: qs=qs.filter(pk=record_id)
+            return Response([self._claim_data(x) for x in qs])
+        return Response({'detail':'Unknown insurance resource.'},status=404)
+
+    def post(self,request,resource,record_id=None):
+        from .models import LoanInsuranceProduct, LoanInsuranceEnrollment, LoanInsuranceClaim
+        role=self._role(request.user)
+        data=request.data
+        if resource=='products':
+            if role not in {'admin','accountant'}: return Response({'detail':'Only administrators/accountants may configure insurance products.'},status=403)
+            try:
+                coverage=Decimal(str(data.get('coverage_amount')))
+                premium=Decimal(str(data.get('premium_amount')))
+            except Exception: raise ValidationError({'amounts':'Coverage and premium must be valid amounts.'})
+            if coverage<=0 or premium<0: raise ValidationError({'amounts':'Coverage must be positive and premium cannot be negative.'})
+            product=LoanInsuranceProduct.objects.create(code=str(data.get('code','')).strip(),name=str(data.get('name','')).strip(),provider_name=str(data.get('provider_name','')).strip(),coverage_amount=coverage,premium_amount=premium,description=str(data.get('description','')),created_by=request.user)
+            if not product.code or not product.name or not product.provider_name: raise ValidationError({'detail':'Code, name and provider are required.'})
+            record_audit(request.user,'insurance.product_created',product,{'code':product.code})
+            return Response({'id':product.id,'code':product.code,'name':product.name},status=201)
+        if resource=='enrollments':
+            if role not in {'admin','manager','accountant'}: return Response({'detail':'Not permitted to enroll cover.'},status=403)
+            loan=get_object_or_404(LoanAccount.objects.select_related('application__member'),pk=data.get('loan_id'))
+            if not self._allowed(request.user,loan): return Response({'detail':'Not permitted for this branch.'},status=403)
+            product=get_object_or_404(LoanInsuranceProduct,pk=data.get('product_id'),active=True)
+            try:
+                start=date.fromisoformat(data.get('start_date')); end=date.fromisoformat(data.get('end_date'))
+            except (TypeError,ValueError): raise ValidationError({'dates':'Provide start_date and end_date as YYYY-MM-DD.'})
+            if end<start or start<loan.disbursed_on: raise ValidationError({'dates':'Coverage must end on/after start and cannot start before loan disbursement.'})
+            enrollment=LoanInsuranceEnrollment.objects.create(loan=loan,product=product,policy_number=str(data.get('policy_number','')).strip(),coverage_amount=product.coverage_amount,premium_amount=product.premium_amount,start_date=start,end_date=end,notes=str(data.get('notes','')),enrolled_by=request.user)
+            record_audit(request.user,'insurance.enrollment_created',enrollment,{'policy_number':enrollment.policy_number,'loan_id':loan.id})
+            return Response({'id':enrollment.id,'policy_number':enrollment.policy_number,'status':enrollment.status},status=201)
+        if resource=='claims':
+            if role not in {'admin','manager','accountant','field_officer'}: return Response({'detail':'Not permitted to submit claims.'},status=403)
+            enrollment=get_object_or_404(LoanInsuranceEnrollment.objects.select_related('loan__application__member'),pk=data.get('enrollment_id'))
+            if not self._allowed(request.user,enrollment.loan): return Response({'detail':'Not permitted for this branch.'},status=403)
+            try:
+                incident=date.fromisoformat(data.get('incident_date')); amount=Decimal(str(data.get('claim_amount')))
+            except Exception: raise ValidationError({'claim':'Provide a valid incident_date and claim_amount.'})
+            if enrollment.status!='active' or incident<enrollment.start_date or incident>enrollment.end_date:
+                raise ValidationError({'incident_date':'Incident must fall within active coverage dates.'})
+            if amount<=0 or amount>enrollment.coverage_amount: raise ValidationError({'claim_amount':'Claim must be positive and cannot exceed coverage.'})
+            if not str(data.get('description','')).strip(): raise ValidationError({'description':'Claim description is required.'})
+            claim=LoanInsuranceClaim.objects.create(enrollment=enrollment,reference=str(data.get('reference','')).strip(),claim_type=data.get('claim_type'),incident_date=incident,claim_amount=amount,description=data.get('description'),evidence_reference=data.get('evidence_reference',''),submitted_by=request.user)
+            record_audit(request.user,'insurance.claim_submitted',claim,{'reference':claim.reference,'amount':str(amount)})
+            return Response(self._claim_data(claim),status=201)
+        if resource=='claims' and record_id:
+            claim=get_object_or_404(LoanInsuranceClaim.objects.select_for_update().select_related('enrollment__loan__application__member'),pk=record_id)
+            if not self._allowed(request.user,claim.enrollment.loan): return Response({'detail':'Not permitted for this branch.'},status=403)
+            action_name=data.get('action')
+            if action_name in {'approve','reject'}:
+                if role not in {'admin','accountant'}: return Response({'detail':'Only administrators/accountants may review claims.'},status=403)
+                if claim.status!='submitted': raise ValidationError('Only submitted claims can be reviewed.')
+                if claim.submitted_by_id==request.user.id: raise ValidationError('The claim submitter cannot review their own claim.')
+                if action_name=='approve':
+                    try: approved=Decimal(str(data.get('approved_amount',claim.claim_amount)))
+                    except Exception: raise ValidationError({'approved_amount':'Provide a valid amount.'})
+                    if approved<=0 or approved>claim.claim_amount or approved>claim.enrollment.coverage_amount: raise ValidationError({'approved_amount':'Approved amount must be positive and within claim and cover limits.'})
+                    claim.status='approved'; claim.approved_amount=approved; claim.reviewed_by=request.user; claim.reviewed_at=timezone.now()
+                else:
+                    reason=str(data.get('reason','')).strip()
+                    if not reason: raise ValidationError({'reason':'A rejection reason is required.'})
+                    claim.status='rejected'; claim.rejection_reason=reason; claim.reviewed_by=request.user; claim.reviewed_at=timezone.now()
+                claim.save()
+                record_audit(request.user,'insurance.claim_'+action_name,claim,{'reference':claim.reference,'status':claim.status})
+                return Response(self._claim_data(claim))
+            if action_name=='pay':
+                if role not in {'admin','accountant'}: return Response({'detail':'Only administrators/accountants may record claim payment.'},status=403)
+                if claim.status!='approved': raise ValidationError('Only approved claims can be paid.')
+                if claim.reviewed_by_id==request.user.id: raise ValidationError('The claim approver cannot record its payment.')
+                reference=str(data.get('payment_reference','')).strip()
+                if not reference: raise ValidationError({'payment_reference':'Payment reference is required.'})
+                claim.status='paid'; claim.paid_amount=claim.approved_amount; claim.paid_by=request.user; claim.paid_at=timezone.now(); claim.payment_reference=reference
+                claim.save()
+                record_audit(request.user,'insurance.claim_paid',claim,{'reference':claim.reference,'paid_amount':str(claim.paid_amount),'payment_reference':reference})
+                return Response(self._claim_data(claim))
+            return Response({'detail':'Unsupported claim action.'},status=400)
+        return Response({'detail':'Unknown insurance resource or action.'},status=404)
+
+    def _claim_data(self,claim):
+        return {'id':claim.id,'enrollment_id':claim.enrollment_id,'policy_number':claim.enrollment.policy_number,'loan_account':claim.enrollment.loan.account_no,'reference':claim.reference,'claim_type':claim.claim_type,'incident_date':claim.incident_date,'claim_amount':claim.claim_amount,'approved_amount':claim.approved_amount,'paid_amount':claim.paid_amount,'status':claim.status,'description':claim.description,'submitted_by':claim.submitted_by_id,'reviewed_by':claim.reviewed_by_id,'rejection_reason':claim.rejection_reason,'paid_by':claim.paid_by_id,'payment_reference':claim.payment_reference}
