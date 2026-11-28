@@ -473,6 +473,28 @@ class FinancialLifecycleEndToEndTests(TestCase):
         self.assertTrue(branch["reconciled"])
         self.assertTrue(response.data["all_reconciled"])
 
+    def test_branch_reconciliation_respects_assigned_staff_branch_scope(self):
+        other_branch = Branch.objects.create(
+            organization=self.org, name="Other E2E Branch", code="E2E-OTHER"
+        )
+        branch_user = get_user_model().objects.create_user(username="finance-e2e-branch-user")
+        StaffProfile.objects.create(user=branch_user, role="accountant", branch=self.branch)
+        client = APIClient()
+        client.force_authenticate(user=branch_user)
+
+        own_branch = client.get(reverse("subledger-reconciliation"))
+        self.assertEqual(own_branch.status_code, 200, own_branch.data)
+        self.assertEqual(
+            [row["branch_id"] for row in own_branch.data["branches"]],
+            [self.branch.pk],
+        )
+
+        forbidden = client.get(
+            reverse("subledger-reconciliation"),
+            {"branch_id": other_branch.pk},
+        )
+        self.assertEqual(forbidden.status_code, 400)
+
     def test_loan_repayment_works_through_registered_http_route(self):
         loan = self.create_active_loan("HTTP-collection")
         client = APIClient()
