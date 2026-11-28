@@ -278,6 +278,7 @@ class FieldCollectionSheet(models.Model):
     cash_repayment_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     cash_savings_deposit_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     total_cash_collected = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    collection_variance = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     cash_handed_over = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     cash_received = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     handover_variance = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
