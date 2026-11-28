@@ -2,7 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from .views import (
     HealthView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, MemberApprovalViewSet, MemberPassbookAdminViewSet, OnlyMembersInfoViewSet,
-    LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet, LoanAdvanceReceiptViewSet,
+    LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet, LoanAdvanceReceiptViewSet, LoanRebateViewSet, LoanWriteOffViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
     BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationReportView, DesignationViewSet, InvestorViewSet, LoanPurposeViewSet, HolidayViewSet, ProcessConfigViewSet, ApprovalCeilingViewSet, ProductMappingViewSet, AccountMappingViewSet, ApplicationSettingViewSet, FamilyGraceRuleViewSet, OpeningBalanceBatchViewSet, MemberOpeningBalanceBatchViewSet,
@@ -27,6 +27,8 @@ router.register('loan-products', LoanProductViewSet, basename='loan-product')
 router.register('loan-applications', LoanApplicationViewSet, basename='loan-application')
 router.register('loan-accounts', LoanAccountViewSet, basename='loan-account')
 router.register('loan-advance-receipts', LoanAdvanceReceiptViewSet, basename='loan-advance-receipt')
+router.register('loan-rebates', LoanRebateViewSet, basename='loan-rebate')
+router.register('loan-writeoffs', LoanWriteOffViewSet, basename='loan-writeoff')
 router.register('savings-products', SavingsProductViewSet, basename='savings-product')
 router.register('savings-accounts', SavingsAccountViewSet, basename='savings-account')
 router.register('chart-of-accounts', ChartOfAccountViewSet, basename='chart-of-account')
