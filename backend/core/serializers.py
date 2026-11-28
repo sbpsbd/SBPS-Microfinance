@@ -521,6 +521,11 @@ class MemberDetailSerializer(serializers.ModelSerializer):
         model = MemberDetail
         fields = '__all__'
         read_only_fields = ['kyc_verified', 'kyc_verified_by', 'kyc_verified_at', 'updated_at']
+    def validate_member(self, value):
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and value.branch_id != allowed):
+            raise serializers.ValidationError('You cannot manage details for another branch member.')
+        return value
 
 
 class MemberPassbookStockSerializer(serializers.ModelSerializer):
@@ -556,6 +561,9 @@ class MemberPassbookSerializer(serializers.ModelSerializer):
         serial = attrs.get('serial_no', getattr(self.instance, 'serial_no', None))
         if member and member.approval_status != 'approved':
             raise serializers.ValidationError({'member': 'Only approved members may receive a passbook.'})
+        allowed = staff_branch(self.context['request'].user)
+        if member and (allowed is False or (allowed is not None and member.branch_id != allowed)):
+            raise serializers.ValidationError({'member': 'You cannot issue passbooks to another branch member.'})
         if member and stock and member.branch_id != stock.branch_id:
             raise serializers.ValidationError({'stock': 'Passbook stock must belong to the member branch.'})
         if stock and serial is not None and not (stock.serial_start <= serial <= stock.serial_end):
