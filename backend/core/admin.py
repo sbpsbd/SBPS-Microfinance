@@ -103,9 +103,9 @@ from .models import AuditEvent, StaffProfile
 
 @admin.register(StaffProfile)
 class StaffProfileAdmin(admin.ModelAdmin):
-    list_display = ('user', 'role', 'branch', 'is_active')
-    list_filter = ('role', 'branch', 'is_active')
-    search_fields = ('user__username', 'user__email')
+    list_display = ('employee_id', 'user', 'role', 'branch', 'designation', 'employment_status', 'is_active')
+    list_filter = ('role', 'branch', 'designation', 'employment_status', 'is_active')
+    search_fields = ('employee_id', 'user__username', 'user__email', 'phone')
 
 @admin.register(AuditEvent)
 class AuditEventAdmin(admin.ModelAdmin):
@@ -223,13 +223,6 @@ class ApplicationSettingAdmin(admin.ModelAdmin):
 class FamilyGraceRuleAdmin(admin.ModelAdmin):
     list_display = ('name', 'loan_product', 'grace_days', 'is_active')
     list_filter = ('is_active',)
-
-
-@admin.register(StaffProfile)
-class StaffProfileAdmin(admin.ModelAdmin):
-    list_display = ('employee_id', 'user', 'branch', 'role', 'designation', 'employment_status', 'is_active')
-    list_filter = ('branch', 'role', 'designation', 'employment_status', 'is_active')
-    search_fields = ('employee_id', 'user__username', 'user__first_name', 'user__last_name', 'phone')
 
 
 @admin.register(WorkingAreaLog)
