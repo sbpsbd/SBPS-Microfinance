@@ -33,7 +33,7 @@ jobs:
           --health-retries 10
     env:
       DJANGO_SETTINGS_MODULE: config.settings
-      DJANGO_SECRET_KEY: migration-ci-only-not-for-production
+      DJANGO_SECRET_KEY: migration-ci-only-not-for-production-automated-schema-generation-never-use-for-live-deployment
       POSTGRES_DB: sbps_migration
       POSTGRES_USER: sbps_migration
       POSTGRES_PASSWORD: sbps_migration_password
