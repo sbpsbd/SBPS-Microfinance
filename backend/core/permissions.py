@@ -59,6 +59,8 @@ class SBPSPermission(BasePermission):
             return role in allowed.get(required, set())
 
         # Financial report APIViews have no model queryset.
+        if view.__class__.__name__ in ('ApprovalQueueView',):
+            return request.method in SAFE_METHODS and role in {'admin', 'manager', 'accountant'}
         if view.__class__.__name__.endswith('ReportView'):
             return role in {'admin', 'manager', 'accountant', 'auditor'} if required == 'read' else False
         return required == 'read' and role in {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}
