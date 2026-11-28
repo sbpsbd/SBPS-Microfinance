@@ -24,6 +24,8 @@ RESOURCE_ROLES = {
                     'collect': {'admin', 'manager', 'field_officer', 'cashier'}},
     'LoanAdvanceReceipt': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
                            'create': {'admin', 'manager', 'accountant', 'field_officer', 'cashier'}, 'apply': {'admin', 'manager', 'accountant', 'cashier'}},
+    'LoanRebate': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager', 'accountant'}, 'approve': {'admin', 'accountant'}},
+    'LoanWriteOff': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager', 'accountant'}, 'approve': {'admin', 'accountant'}},
     'SavingsProduct': {'read': {'admin', 'manager', 'accountant', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
     'SavingsAccount': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
