@@ -1,0 +1,59 @@
+name: Build Offline Branch Bundle
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'web/**'
+      - 'docker-compose.offline.yml'
+      - 'deployment/**'
+      - '.github/workflows/offline-bundle.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: Build and package offline branch images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build API and web images
+        run: |
+          docker build -t sbps/api:pilot-candidate ./backend
+          docker build -t sbps/web:pilot-candidate ./web
+
+      - name: Pull runtime base images
+        run: |
+          docker pull postgres:16-alpine
+          docker pull nginx:1.27-alpine
+
+      - name: Export images and assemble bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/deployment
+          docker image save -o bundle/sbps-images.tar \
+            postgres:16-alpine nginx:1.27-alpine \
+            sbps/api:pilot-candidate sbps/web:pilot-candidate
+          sha256sum bundle/sbps-images.tar | awk '{print $1}' > bundle/sbps-images.tar.sha256
+          cp docker-compose.offline.yml bundle/
+          cp .env.example bundle/
+          cp deployment/nginx.conf bundle/deployment/
+          cp deployment/install-offline-bundle.ps1 bundle/deployment/
+          cp deployment/backup.ps1 deployment/restore.ps1 bundle/deployment/
+          printf 'SBPS Microfinance offline pilot candidate\nCommit: %s\n' "$GITHUB_SHA" > bundle/RELEASE.txt
+          cd bundle
+          zip -qr ../SBPS-Microfinance-pilot-candidate-offline.zip .
+
+      - name: Upload offline bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbps-offline-branch-bundle
+          path: SBPS-Microfinance-pilot-candidate-offline.zip
+          if-no-files-found: error
+          retention-days: 14
