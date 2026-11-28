@@ -1004,3 +1004,106 @@ class LoanRebateWriteOffTests(LoanAdvanceWorkflowTests):
         self.assertEqual(sum((line.debit for line in lines), Decimal('0.00')), Decimal('100.00'))
         self.assertEqual(sum((line.credit for line in lines), Decimal('0.00')), Decimal('100.00'))
         self.assertEqual(lines[0].account_id, expense.pk)
+
+
+from .models import Repayment, RepaymentAllocation, SavingsProduct, SavingsAccount, SavingsTransaction, TransactionReversal, Installment
+from .views import LoanAccountViewSet, SavingsAccountViewSet
+
+
+class SourceTransactionReversalTests(LoanAdvanceWorkflowTests):
+    def setUp(self):
+        super().setUp()
+        self.reviewer = get_user_model().objects.create_user(username='transaction-reversal-reviewer')
+        StaffProfile.objects.create(user=self.reviewer, role='accountant', branch=None)
+
+    def test_repayment_reversal_restores_installment_and_reverses_gl(self):
+        today = timezone.localdate()
+        installment = self.loan_account.installments.get(number=1)
+        installment.principal_paid = Decimal('80.00')
+        installment.interest_paid = Decimal('20.00')
+        installment.status = 'partial'
+        installment.save()
+        repayment = Repayment.objects.create(
+            loan=self.loan_account, receipt_no='REV-LOAN-001', amount=Decimal('100.00'),
+            received_on=today, payment_channel='bank', received_by=self.user,
+        )
+        RepaymentAllocation.objects.create(
+            repayment=repayment, installment=installment,
+            principal_amount=Decimal('80.00'), interest_amount=Decimal('20.00'),
+        )
+        post_operational_journal(
+            source_reference=f'loan_repayment:{repayment.pk}', voucher_no=f'REV-ORIG-{repayment.pk}',
+            entry_date=today, narration='Original repayment', branch=self.branch, actor=self.user,
+            debit_items=[('bank_account', Decimal('100.00'))],
+            credit_items=[('loan_receivable_account', Decimal('80.00')), ('loan_interest_income_account', Decimal('20.00'))],
+        )
+        request = self.factory.post(f'/api/loan-accounts/{self.loan_account.pk}/reverse_repayment/', {
+            'repayment_id': repayment.pk, 'reason':'Duplicate receipt correction',
+        }, format='json')
+        force_authenticate(request, user=self.reviewer)
+        response = LoanAccountViewSet.as_view({'post':'reverse_repayment'})(request, pk=self.loan_account.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        installment.refresh_from_db()
+        self.assertEqual(installment.principal_paid, Decimal('0.00'))
+        self.assertEqual(installment.interest_paid, Decimal('0.00'))
+        self.assertEqual(installment.status, 'pending')
+        reversal = TransactionReversal.objects.get(repayment=repayment)
+        self.assertEqual(reversal.reversal_journal.reversal_of.source_reference, f'loan_repayment:{repayment.pk}')
+        self.assertEqual(reversal.reversal_journal.lines.aggregate(total=Sum('debit'))['total'], Decimal('100.00'))
+
+    def test_savings_deposit_reversal_creates_compensating_transaction_and_gl(self):
+        product = SavingsProduct.objects.create(name='Reversal Savings', code='REV-SAV', minimum_balance=Decimal('0.00'))
+        account = SavingsAccount.objects.create(
+            member=self.member, product=product, account_no='REV-SAV-001', opened_on=timezone.localdate(),
+        )
+        original = SavingsTransaction.objects.create(
+            account=account, transaction_no='REV-SAV-TX-001', transaction_type='deposit',
+            amount=Decimal('100.00'), transaction_date=timezone.localdate(),
+            channel='bank', received_by=self.user,
+        )
+        post_operational_journal(
+            source_reference=f'savings_transaction:{original.pk}', voucher_no=f'REV-SV-ORIG-{original.pk}',
+            entry_date=timezone.localdate(), narration='Original savings deposit',
+            branch=self.branch, actor=self.user,
+            debit_items=[('bank_account', Decimal('100.00'))],
+            credit_items=[('member_savings_liability_account', Decimal('100.00'))],
+        )
+        request = self.factory.post(f'/api/savings-accounts/{account.pk}/reverse_transaction/', {
+            'transaction_id': original.pk, 'reason':'Incorrect savings deposit',
+        }, format='json')
+        force_authenticate(request, user=self.reviewer)
+        response = SavingsAccountViewSet.as_view({'post':'reverse_transaction'})(request, pk=account.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        account.refresh_from_db()
+        self.assertEqual(account.balance, Decimal('0.00'))
+        reversal = TransactionReversal.objects.get(savings_transaction=original)
+        self.assertEqual(reversal.reversal_journal.reversal_of.source_reference, f'savings_transaction:{original.pk}')
+        self.assertTrue(SavingsTransaction.objects.filter(
+            account=account, transaction_no=f'REV-SV-{original.pk:08d}', transaction_type='withdrawal',
+        ).exists())
+
+    def test_transaction_creator_cannot_reverse_own_repayment(self):
+        today = timezone.localdate()
+        installment = self.loan_account.installments.get(number=1)
+        installment.principal_paid = Decimal('10.00')
+        installment.save(update_fields=['principal_paid'])
+        repayment = Repayment.objects.create(
+            loan=self.loan_account, receipt_no='REV-SELF-001', amount=Decimal('10.00'),
+            received_on=today, payment_channel='bank', received_by=self.user,
+        )
+        RepaymentAllocation.objects.create(
+            repayment=repayment, installment=installment, principal_amount=Decimal('10.00'),
+        )
+        post_operational_journal(
+            source_reference=f'loan_repayment:{repayment.pk}', voucher_no=f'REV-SELF-GL-{repayment.pk}',
+            entry_date=today, narration='Original repayment', branch=self.branch, actor=self.user,
+            debit_items=[('bank_account', Decimal('10.00'))],
+            credit_items=[('loan_receivable_account', Decimal('10.00'))],
+        )
+        request = self.factory.post(f'/api/loan-accounts/{self.loan_account.pk}/reverse_repayment/', {
+            'repayment_id': repayment.pk, 'reason':'Test self reversal block',
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        response = LoanAccountViewSet.as_view({'post':'reverse_repayment'})(request, pk=self.loan_account.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(TransactionReversal.objects.filter(repayment=repayment).exists())
