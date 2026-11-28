@@ -131,6 +131,7 @@ class TellerCloseAdmin(admin.ModelAdmin):
     search_fields = ('branch__name', 'cash_account__code', 'cash_account__name')
     readonly_fields = ('expected_balance', 'variance', 'status', 'closed_by', 'closed_at')
     def has_add_permission(self, request): return False
+    def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
 
@@ -140,6 +141,6 @@ class FieldCollectionSheetAdmin(admin.ModelAdmin):
     list_display = ('business_date', 'branch', 'samity', 'field_officer', 'total_cash_collected', 'collection_variance', 'cash_handed_over', 'cash_received', 'handover_variance', 'status')
     list_filter = ('branch', 'business_date', 'status')
     search_fields = ('samity__code', 'samity__name', 'field_officer__username')
-    readonly_fields = ('cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected', 'cash_handed_over', 'cash_received', 'handover_variance', 'status', 'submitted_at', 'verified_by', 'verified_at', 'created_at')
+    readonly_fields = ('cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected', 'collection_variance', 'cash_handed_over', 'cash_received', 'handover_variance', 'status', 'submitted_at', 'verified_by', 'verified_at', 'created_at')
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
