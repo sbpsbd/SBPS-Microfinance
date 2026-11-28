@@ -118,3 +118,13 @@ This import creates **subledger records only** and deliberately does not create 
 - Savings transactions reject duplicate transaction numbers and dates before account opening or after the current local date. Account-level row locking remains in place for balance-sensitive withdrawals.
 - Savings transactions paid through the `other` channel now use the configured other-receipts control account rather than the mobile-money account.
 - Database unique constraints on receipt and transaction numbers remain the final duplicate safeguard. API checks provide a clear validation response for ordinary duplicate submissions.
+
+
+## Phase 12.3 — Loan advance receipts and installment adjustment
+
+- `POST /api/loan-advance-receipts/` records money received ahead of installments as a separate advance receipt and credits the configured loan-advance liability account.
+- `GET /api/loan-advance-receipts/` lists branch-scoped receipts and their applied/unapplied balances.
+- `POST /api/loan-advance-receipts/{id}/apply/` applies a specified amount only to installments whose due date is on/after the adjustment date, oldest due date first. Each allocation updates installment principal/interest paid and posts a liability-release journal.
+- Configure an active liability account in Django Admin under Accounting Settings as **Loan advance liability account** before recording receipts or applying advances. Existing Accounting Settings records may leave this new optional mapping blank until configured.
+- Advance receipts and adjustments are separate immutable records; the original receipt is not edited. Repeated applications are bounded by the locked unapplied balance and remaining future installment amount.
+- This phase implements advance receipts and future installment adjustment only. Rebate and write-off workflows are not yet implemented; do not use journal reversals as a substitute for subledger adjustments.
