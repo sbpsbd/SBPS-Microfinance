@@ -60,7 +60,7 @@ class RepaymentAllocationAdmin(admin.ModelAdmin):
     list_display = ('repayment','installment','principal_amount','interest_amount')
 
 
-from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine, AccountingSettings
+from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry, JournalLine, AccountingSettings, TellerClose
 
 @admin.register(SavingsProduct)
 class SavingsProductAdmin(admin.ModelAdmin):
@@ -121,4 +121,15 @@ class AuditEventAdmin(admin.ModelAdmin):
 class AccountingSettingsAdmin(admin.ModelAdmin):
     fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account')}),)
     def has_add_permission(self, request): return not AccountingSettings.objects.exists()
+    def has_delete_permission(self, request, obj=None): return False
+
+
+@admin.register(TellerClose)
+class TellerCloseAdmin(admin.ModelAdmin):
+    list_display = ('branch', 'business_date', 'cash_account', 'opening_balance', 'expected_balance', 'counted_balance', 'variance', 'closed_by', 'closed_at')
+    list_filter = ('branch', 'business_date', 'status')
+    search_fields = ('branch__name', 'cash_account__code', 'cash_account__name')
+    readonly_fields = ('expected_balance', 'variance', 'status', 'closed_by', 'closed_at')
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
