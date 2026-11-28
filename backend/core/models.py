@@ -79,23 +79,96 @@ class Samity(models.Model):
         ordering = ['code']
     def __str__(self): return f'{self.code} - {self.name}'
 
+class MemberGroup(models.Model):
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='member_groups')
+    samity = models.ForeignKey(Samity, on_delete=models.PROTECT, related_name='member_groups', null=True, blank=True)
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    meeting_day = models.CharField(max_length=12, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['code']
+        constraints = [models.UniqueConstraint(fields=['branch', 'code'], name='unique_member_group_branch_code')]
+    def __str__(self): return f'{self.code} - {self.name}'
+
+
+class MemberCategory(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    def __str__(self): return self.name
+
+
 class Member(models.Model):
     GENDERS = [('female','Female'),('male','Male'),('other','Other')]
     STATUSES = [('active','Active'),('inactive','Inactive'),('closed','Closed')]
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='members')
     samity = models.ForeignKey(Samity, on_delete=models.PROTECT, related_name='members', null=True, blank=True)
+    group = models.ForeignKey(MemberGroup, on_delete=models.PROTECT, related_name='members', null=True, blank=True)
+    category = models.ForeignKey(MemberCategory, on_delete=models.PROTECT, related_name='members', null=True, blank=True)
     member_no = models.CharField(max_length=50, unique=True)
     full_name = models.CharField(max_length=180)
     guardian_name = models.CharField(max_length=180, blank=True)
+    father_name = models.CharField(max_length=180, blank=True)
+    mother_name = models.CharField(max_length=180, blank=True)
+    date_of_birth = models.DateField(null=True, blank=True)
+    national_id = models.CharField(max_length=40, blank=True)
+    birth_registration_no = models.CharField(max_length=40, blank=True)
+    occupation = models.CharField(max_length=100, blank=True)
+    nominee_name = models.CharField(max_length=180, blank=True)
+    nominee_relation = models.CharField(max_length=80, blank=True)
+    nominee_phone = models.CharField(max_length=30, blank=True)
+    photo_url = models.URLField(blank=True)
     phone = models.CharField(max_length=30, blank=True)
     address = models.TextField(blank=True)
     gender = models.CharField(max_length=10, choices=GENDERS, blank=True)
     joined_on = models.DateField(null=True, blank=True)
     status = models.CharField(max_length=12, choices=STATUSES, default='active')
+    approval_status = models.CharField(max_length=12, choices=[('pending','Pending'),('approved','Approved'),('rejected','Rejected')], default='pending')
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='members_approved')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta:
         ordering = ['member_no']
     def __str__(self): return f'{self.member_no} - {self.full_name}'
+
+
+class MemberPassbookStock(models.Model):
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='passbook_stocks')
+    stock_reference = models.CharField(max_length=60)
+    serial_start = models.PositiveIntegerField()
+    serial_end = models.PositiveIntegerField()
+    received_on = models.DateField()
+    received_quantity = models.PositiveIntegerField()
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['branch', 'stock_reference'], name='unique_passbook_stock_reference'), models.CheckConstraint(condition=models.Q(serial_end__gte=models.F('serial_start')), name='passbook_serial_range_valid'), models.CheckConstraint(condition=models.Q(received_quantity__gt=0), name='passbook_stock_qty_positive')]
+    @property
+    def issued_quantity(self): return self.passbooks.count()
+    @property
+    def available_quantity(self): return self.received_quantity - self.issued_quantity
+    def __str__(self): return self.stock_reference
+
+
+class MemberPassbook(models.Model):
+    STATUSES = [('active','Active'),('replaced','Replaced'),('lost','Lost'),('cancelled','Cancelled')]
+    member = models.ForeignKey(Member, on_delete=models.PROTECT, related_name='passbooks')
+    stock = models.ForeignKey(MemberPassbookStock, on_delete=models.PROTECT, related_name='passbooks')
+    serial_no = models.PositiveIntegerField()
+    issued_on = models.DateField()
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    status = models.CharField(max_length=12, choices=STATUSES, default='active')
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['stock', 'serial_no'], name='unique_passbook_stock_serial'), models.UniqueConstraint(fields=['member'], condition=models.Q(status='active'), name='one_active_passbook_per_member')]
+        ordering = ['-issued_on', '-id']
+    def __str__(self): return f'{self.member.member_no} - {self.serial_no}'
 
 
 class LoanProduct(models.Model):
