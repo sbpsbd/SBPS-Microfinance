@@ -324,3 +324,119 @@ class FieldCollectionSheet(models.Model):
 
     def __str__(self):
         return f'{self.samity.code} {self.business_date} - {self.field_officer}'
+
+
+# Organization-wide configuration masters inspired by common MFI setup workflows.
+class Designation(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=120, unique=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self): return f'{self.code} - {self.name}'
+
+
+class Investor(models.Model):
+    TYPES = [('individual', 'Individual'), ('institution', 'Institution'), ('other', 'Other')]
+    STATUSES = [('active', 'Active'), ('inactive', 'Inactive'), ('closed', 'Closed')]
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=180)
+    investor_type = models.CharField(max_length=20, choices=TYPES, default='individual')
+    phone = models.CharField(max_length=30, blank=True)
+    address = models.TextField(blank=True)
+    opening_investment = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=STATUSES, default='active')
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self): return f'{self.code} - {self.name}'
+
+
+class LoanPurpose(models.Model):
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=140, unique=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self): return f'{self.code} - {self.name}'
+
+
+class Holiday(models.Model):
+    TYPES = [('public', 'Public'), ('organizational', 'Organizational'), ('branch', 'Branch-specific')]
+    name = models.CharField(max_length=160)
+    holiday_date = models.DateField()
+    holiday_type = models.CharField(max_length=20, choices=TYPES, default='public')
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, null=True, blank=True, related_name='holidays')
+    repeats_annually = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    class Meta:
+        ordering = ['holiday_date', 'name']
+        constraints = [models.UniqueConstraint(fields=['name', 'holiday_date', 'branch'], name='unique_holiday_name_date_branch')]
+    def __str__(self): return f'{self.name} - {self.holiday_date}'
+
+
+class ProcessConfig(models.Model):
+    """Time/process rules stored as validated configuration, not executable code."""
+    key = models.SlugField(max_length=60, unique=True)
+    name = models.CharField(max_length=140)
+    value = models.JSONField(default=dict, blank=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    def __str__(self): return self.name
+
+
+class ApprovalCeiling(models.Model):
+    ROLES = [('admin', 'Administrator'), ('manager', 'Branch Manager'), ('accountant', 'Accountant'), ('field_officer', 'Field Officer'), ('cashier', 'Cashier')]
+    role = models.CharField(max_length=30, choices=ROLES)
+    designation = models.ForeignKey(Designation, on_delete=models.PROTECT, null=True, blank=True, related_name='approval_ceilings')
+    loan_product = models.ForeignKey(LoanProduct, on_delete=models.PROTECT, null=True, blank=True, related_name='approval_ceilings')
+    maximum_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    requires_second_approval = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    class Meta:
+        ordering = ['role', 'maximum_amount']
+        constraints = [models.UniqueConstraint(fields=['role', 'designation', 'loan_product'], name='unique_approval_ceiling_scope')]
+    def __str__(self): return f'{self.role} ceiling {self.maximum_amount}'
+
+
+class ProductMapping(models.Model):
+    loan_product = models.OneToOneField(LoanProduct, on_delete=models.PROTECT, related_name='setup_mapping')
+    purpose = models.ForeignKey(LoanPurpose, on_delete=models.PROTECT, related_name='product_mappings')
+    designation = models.ForeignKey(Designation, on_delete=models.PROTECT, null=True, blank=True, related_name='product_mappings')
+    is_active = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    def __str__(self): return f'{self.loan_product.code} -> {self.purpose.code}'
+
+
+class AccountMapping(models.Model):
+    key = models.SlugField(max_length=80, unique=True)
+    name = models.CharField(max_length=140)
+    loan_product = models.ForeignKey(LoanProduct, on_delete=models.PROTECT, null=True, blank=True, related_name='account_mappings')
+    savings_product = models.ForeignKey(SavingsProduct, on_delete=models.PROTECT, null=True, blank=True, related_name='account_mappings')
+    debit_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='setup_debit_mappings')
+    credit_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='setup_credit_mappings')
+    is_active = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    def __str__(self): return self.name
+
+
+class ApplicationSetting(models.Model):
+    key = models.SlugField(max_length=100, unique=True)
+    value = models.JSONField(default=dict, blank=True)
+    description = models.TextField(blank=True)
+    is_public = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+    def __str__(self): return self.key
+
+
+class FamilyGraceRule(models.Model):
+    name = models.CharField(max_length=140, unique=True)
+    loan_product = models.ForeignKey(LoanProduct, on_delete=models.PROTECT, null=True, blank=True, related_name='family_grace_rules')
+    grace_days = models.PositiveSmallIntegerField(default=0)
+    eligibility_notes = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    def __str__(self): return f'{self.name} ({self.grace_days} days)'
