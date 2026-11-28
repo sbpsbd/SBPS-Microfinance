@@ -563,3 +563,42 @@ class FamilyGraceRule(models.Model):
     is_active = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
     def __str__(self): return f'{self.name} ({self.grace_days} days)'
+
+
+class OpeningBalanceBatch(models.Model):
+    """Maker-checker controlled general-ledger opening balance import."""
+    STATUSES = [('draft', 'Draft'), ('submitted', 'Submitted'), ('posted', 'Posted')]
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='opening_balance_batches')
+    as_of_date = models.DateField()
+    reference = models.CharField(max_length=80)
+    narration = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=STATUSES, default='draft')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='opening_balance_batches_created')
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='opening_balance_batches_submitted')
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    posted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='opening_balance_batches_posted')
+    posted_at = models.DateTimeField(null=True, blank=True)
+    journal_entry = models.OneToOneField('JournalEntry', on_delete=models.PROTECT, null=True, blank=True, related_name='opening_balance_batch')
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-as_of_date', '-created_at']
+        constraints = [models.UniqueConstraint(fields=['branch', 'as_of_date'], name='unique_branch_opening_balance_date')]
+    def __str__(self): return f'{self.branch.code} opening balances {self.as_of_date}'
+    @property
+    def debit_total(self): return self.lines.aggregate(total=models.Sum('debit'))['total'] or 0
+    @property
+    def credit_total(self): return self.lines.aggregate(total=models.Sum('credit'))['total'] or 0
+
+
+class OpeningBalanceLine(models.Model):
+    batch = models.ForeignKey(OpeningBalanceBatch, on_delete=models.PROTECT, related_name='lines')
+    account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='opening_balance_lines')
+    debit = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    credit = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    description = models.CharField(max_length=255, blank=True)
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=(models.Q(debit__gte=0) & models.Q(credit__gte=0)), name='opening_balance_line_nonnegative'),
+            models.UniqueConstraint(fields=['batch', 'account'], name='unique_opening_balance_account_per_batch'),
+        ]
+    def __str__(self): return f'{self.batch_id} - {self.account.code}'
