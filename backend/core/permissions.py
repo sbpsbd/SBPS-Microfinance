@@ -9,7 +9,12 @@ RESOURCE_ROLES = {
     'Samity': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
                'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}},
     'Member': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
-               'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}},
+               'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}, 'approve': {'admin', 'manager'}},
+    'MemberGroup': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'manager'}, 'update': {'admin', 'manager'}},
+    'MemberCategory': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
+    'MemberDetail': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}, 'verify': {'admin', 'manager'}},
+    'MemberPassbookStock': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}},
+    'MemberPassbook': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}, 'create': {'admin', 'manager', 'cashier'}},
     'LoanProduct': {'read': {'admin', 'manager', 'accountant', 'auditor'},
                     'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
     'LoanApplication': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'},
@@ -63,8 +68,8 @@ class SBPSPermission(BasePermission):
             required = 'read'
         elif action in ('approve', 'reject'):
             required = 'approve'
-        elif action in ('disburse', 'collect', 'transact', 'post', 'reverse', 'submit', 'verify', 'match'):
-            required = action
+        elif action in ('disburse', 'collect', 'transact', 'post', 'reverse', 'submit', 'verify', 'verify_kyc', 'match'):
+            required = 'verify' if action == 'verify_kyc' else action
         elif action in ('create', 'update', 'partial_update', 'destroy'):
             required = 'update' if action in ('update', 'partial_update') else action
         else:
