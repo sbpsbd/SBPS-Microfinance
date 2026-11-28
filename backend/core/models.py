@@ -267,3 +267,30 @@ class TellerClose(models.Model):
 
     def __str__(self):
         return f'{self.branch.code} cash close {self.business_date}'
+
+
+class FieldCollectionSheet(models.Model):
+    STATUSES = [('draft', 'Draft'), ('submitted', 'Submitted'), ('verified', 'Verified')]
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='field_collection_sheets')
+    samity = models.ForeignKey(Samity, on_delete=models.PROTECT, related_name='collection_sheets')
+    business_date = models.DateField()
+    field_officer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='field_collection_sheets')
+    cash_repayment_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    cash_savings_deposit_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_cash_collected = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    cash_handed_over = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    cash_received = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    handover_variance = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    status = models.CharField(max_length=12, choices=STATUSES, default='draft')
+    notes = models.TextField(blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='collection_sheets_verified')
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-business_date', '-created_at']
+        constraints = [models.UniqueConstraint(fields=['field_officer', 'samity', 'business_date'], name='unique_officer_samity_collection_day')]
+
+    def __str__(self):
+        return f'{self.samity.code} {self.business_date} - {self.field_officer}'
