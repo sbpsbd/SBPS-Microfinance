@@ -269,6 +269,35 @@ class TellerClose(models.Model):
         return f'{self.branch.code} cash close {self.business_date}'
 
 
+class BankStatementLine(models.Model):
+    """Imported bank statement row; matching never changes the general ledger."""
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='bank_statement_lines')
+    bank_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='bank_statement_lines')
+    transaction_date = models.DateField()
+    external_reference = models.CharField(max_length=120, blank=True)
+    description = models.CharField(max_length=500, blank=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2, help_text='Positive for bank credits/deposits; negative for bank debits/withdrawals.')
+    matched_journal_line = models.OneToOneField(JournalLine, on_delete=models.PROTECT, null=True, blank=True, related_name='bank_statement_match')
+    matched_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='bank_statement_matches')
+    matched_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='bank_statement_lines_created')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-transaction_date', '-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['branch', 'bank_account', 'transaction_date', 'external_reference'], condition=~models.Q(external_reference=''), name='unique_bank_statement_external_ref'),
+            models.CheckConstraint(condition=~models.Q(amount=0), name='bank_statement_nonzero_amount'),
+        ]
+
+    @property
+    def is_matched(self):
+        return self.matched_journal_line_id is not None
+
+    def __str__(self):
+        return f'{self.bank_account.code} {self.transaction_date} {self.amount}'
+
+
 class FieldCollectionSheet(models.Model):
     STATUSES = [('draft', 'Draft'), ('submitted', 'Submitted'), ('verified', 'Verified')]
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='field_collection_sheets')
