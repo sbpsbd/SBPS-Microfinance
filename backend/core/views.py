@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from django.db import transaction
+from django.db import transaction, connection
 from django.shortcuts import get_object_or_404
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
@@ -77,7 +77,13 @@ class HealthView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
     def get(self, request):
-        return Response({'service':'SBPS Microfinance API','status':'ok','phase':'loan-management'})
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT 1')
+                cursor.fetchone()
+        except Exception:
+            return Response({'service': 'SBPS Microfinance API', 'status': 'unavailable'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({'service': 'SBPS Microfinance API', 'status': 'ok', 'phase': 'loan-management', 'database': 'ok'})
 
 class BranchViewSet(viewsets.ModelViewSet):
     queryset = Branch.objects.filter(is_active=True).order_by('name')
