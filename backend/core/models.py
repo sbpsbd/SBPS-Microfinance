@@ -213,7 +213,7 @@ class LoanApplication(models.Model):
     requested_amount = models.DecimalField(max_digits=14, decimal_places=2)
     requested_periods = models.PositiveSmallIntegerField()
     purpose = models.TextField()
-    status = models.CharField(max_length=12, choices=STATUSES, default='submitted')
+    status = models.CharField(max_length=24, choices=STATUSES, default='submitted')
     applied_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='loan_applications_created')
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_applications_reviewed')
     reviewed_at = models.DateTimeField(null=True, blank=True)
