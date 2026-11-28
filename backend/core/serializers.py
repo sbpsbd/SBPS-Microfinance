@@ -261,13 +261,13 @@ class FieldCollectionSheetSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'branch', 'branch_name', 'samity', 'samity_code', 'samity_name',
             'business_date', 'field_officer', 'field_officer_name',
-            'cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected',
+            'cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected', 'collection_variance',
             'cash_handed_over', 'cash_received', 'handover_variance', 'status', 'notes',
             'submitted_at', 'verified_by', 'verified_by_name', 'verified_at', 'created_at',
         ]
         read_only_fields = [
             'branch', 'field_officer', 'cash_repayment_total', 'cash_savings_deposit_total',
-            'total_cash_collected', 'cash_handed_over', 'cash_received', 'handover_variance',
+            'total_cash_collected', 'collection_variance', 'cash_handed_over', 'cash_received', 'handover_variance',
             'status', 'submitted_at', 'verified_by', 'verified_at', 'created_at',
         ]
 
