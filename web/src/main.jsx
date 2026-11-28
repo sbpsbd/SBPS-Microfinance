@@ -1,0 +1,6 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import './style.css';
+function App(){const [bn,setBn]=React.useState(false);return <main><header><div className="mark">SBPS</div><div><h1>SBPS Microfinance</h1><p>{bn?'মাইক্রোফাইন্যান্স ব্যবস্থাপনা সিস্টেম':'Microfinance Management System'}</p></div><button onClick={()=>setBn(!bn)}>{bn?'English':'বাংলা'}</button></header><section className="hero"><span className="eyebrow">SOUTH BANGLA POLLI SANGSTHA</span><h2>{bn?'স্বচ্ছ, নিরাপদ ও সহজ ব্যবস্থাপনা':'A foundation for transparent, secure operations'}</h2><p>{bn?'সদস্য, সমিতি, ঋণ, সঞ্চয় ও হিসাব ব্যবস্থাপনার সমন্বিত প্ল্যাটফর্ম।':'A bilingual platform for member, samity, loan, savings and accounting workflows.'}</p><div className="status">{bn?'প্রাথমিক সংস্করণ — উন্নয়নাধীন':'Foundation release — under development'}</div></section><section className="grid">{(bn?['সদস্য ও সমিতি','ঋণ ব্যবস্থাপনা','কিস্তি আদায়','সঞ্চয় ও হিসাব']:['Members & Samities','Loan Management','Installment Collection','Savings & Accounts']).map((x,i)=><article key={x}><b>0{i+1}</b><h3>{x}</h3><p>{bn?'পরবর্তী ধাপে যুক্ত করা হবে':'Planned for the next development phase'}</p></article>)}</section><footer>© South Bangla Polli Sangstha · SBPS Microfinance</footer></main>}
+
+createRoot(document.getElementById('root')).render(<App/>);
