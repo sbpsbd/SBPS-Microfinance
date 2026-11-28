@@ -1288,12 +1288,13 @@ class LoanProvisioningPhase129Tests(TestCase):
         from .views import LoanProvisioningView
         self.factory=APIRequestFactory()
         self.view=LoanProvisioningView.as_view()
+        self.policy_model=LoanProvisionPolicy
         self.creator=get_user_model().objects.create_user(username='provision-creator')
         self.approver=get_user_model().objects.create_user(username='provision-approver')
-        StaffProfile.objects.create(user=self.creator,role='admin',branch=None)
-        StaffProfile.objects.create(user=self.approver,role='accountant',branch=None)
         org=Organization.objects.create(name='Provision Test',short_name='PRV')
         self.branch=Branch.objects.create(organization=org,name='Provision Branch',code='PRV')
+        StaffProfile.objects.create(user=self.creator,role='admin',branch=None)
+        StaffProfile.objects.create(user=self.approver,role='accountant',branch=self.branch)
         member=Member.objects.create(branch=self.branch,member_no='PRV-M-1',full_name='Test Member',approval_status='approved')
         product=LoanProduct.objects.create(name='Provision Loan',code='PRV-L',annual_interest_rate=Decimal('12'),max_amount=Decimal('10000'))
         application=LoanApplication.objects.create(member=member,product=product,requested_amount=Decimal('1000'),requested_periods=10,purpose='Test',applied_by=self.creator,status='disbursed')
@@ -1334,4 +1335,4 @@ class LoanProvisioningPhase129Tests(TestCase):
         })
         result=self.call_api(self.creator,'post',{'action':'approve'},policy_id=response.data['id'])
         self.assertEqual(result.status_code,400)
-        self.assertEqual(LoanProvisionPolicy.objects.get(pk=response.data['id']).status,'pending')
+        self.assertEqual(self.policy_model.objects.get(pk=response.data['id']).status,'pending')
