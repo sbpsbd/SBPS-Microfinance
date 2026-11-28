@@ -10,7 +10,7 @@ This is an active development project, not a production-ready financial system. 
 
 - Backend: Django + Django REST Framework
 - Database: PostgreSQL
-- Web: React / Vite starter (not yet connected to the API)
+- Web: React / Vite bilingual dashboard with API-backed registers and preliminary workflows
 - Android: React Native / Expo starter (not yet connected to the API)
 - Local development: Docker Compose
 - Languages: Bangla and English foundations
@@ -64,7 +64,7 @@ npm install
 npm run dev
 ```
 
-The web app is currently a branded frontend shell and is not yet connected to backend APIs.
+The web app provides API-backed registers, setup forms, member registration/approval and preliminary loan application actions. It remains a preliminary operational UI and requires end-to-end security and workflow validation.
 
 ## Android preview
 
@@ -218,3 +218,8 @@ The configured rates are SBPS management policy inputs, not claimed MRA/PKSF reg
 The React web client now provides a bilingual responsive workspace with navigation for Setup, office/member registers, loan operations, savings, accounting, approvals, and reports. Register pages read their corresponding API endpoints and provide a JSON-based create form; all writes are validated by the backend API. The client sends the browser's Django session cookie and optionally supports a DRF token saved in browser local storage. In local development, Vite proxies `/api` and `/admin` to `http://127.0.0.1:8000`; set `VITE_API_PROXY` to override the backend origin. For a deployed frontend, set `VITE_API_BASE_URL` to the deployed API base path/origin and configure CORS/CSRF and HTTPS correctly.
 
 This is an initial operational web shell, not a complete production interface. Complex workflows (approvals, collection posting, disbursement, reversals, teller close and maturity payout) still need dedicated guided forms and end-to-end testing. Do not expose the API to public users until authentication, CSRF/CORS, role permissions, TLS, monitoring, and backup controls have been reviewed.
+
+
+## Production deployment gate
+
+See [deployment/PRODUCTION-GATE.md](deployment/PRODUCTION-GATE.md) for the hardened Docker topology, required secrets, deployment commands, and mandatory go-live checks. The production Compose file uses Gunicorn, internal-only API exposure, secure cookie settings, HSTS, and fail-closed secret/host validation. It still requires a TLS reverse proxy and independent acceptance/security testing; do not process real transactions until those gates are complete.
