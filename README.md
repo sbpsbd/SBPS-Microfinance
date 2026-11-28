@@ -180,7 +180,7 @@ This import creates **subledger records only** and deliberately does not create 
 
 ## Loan-loss provisioning (Phase 12.9)
 
-Provisioning is policy-driven. Administrators/accountants create an effective-dated policy with ordered DPD bands and percentage rates; a different administrator/accountant must approve it before a run can be generated. A policy must cover day 0 through an open-ended final band. Runs snapshot active loans, days past due, outstanding principal/interest, applied rate, and required provision. Repeating a run for the same policy, branch, and date returns the existing immutable snapshot.
+Provisioning is policy-driven. Administrators/accountants create an effective-dated policy with ordered DPD bands and percentage rates; a different administrator/accountant must approve it before a run can be generated. A policy must cover day 0 through an open-ended final band. Runs snapshot active loans, days past due, outstanding principal/interest, applied rate, and required provision. Automated tests cover independent policy approval, 45-day delinquency band assignment, provision calculation, and repeat-run idempotency. Repeating a run for the same policy, branch, and date returns the existing immutable snapshot.
 
 - `GET /api/provisioning/` — list policies
 - `POST /api/provisioning/` — create policy (pending approval)
