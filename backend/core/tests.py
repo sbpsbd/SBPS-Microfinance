@@ -754,7 +754,7 @@ class LoanApprovalCeilingWorkflowTests(TestCase):
 
 
 from .models import LoanAccount, Installment, Repayment, SavingsAccount, SavingsTransaction, LoanProduct, SavingsProduct
-from .views import LoanAccountViewSet, SavingsAccountViewSet
+from .views import LoanAccountViewSet, SavingsAccountViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet
 
 
 class CollectionValidationTests(TestCase):
@@ -1006,7 +1006,7 @@ class LoanRebateWriteOffTests(LoanAdvanceWorkflowTests):
         self.assertEqual(lines[0].account_id, expense.pk)
 
 
-from .models import Repayment, RepaymentAllocation, SavingsProduct, SavingsAccount, SavingsTransaction, TransactionReversal, Installment
+from .models import Repayment, RepaymentAllocation, SavingsProduct, SavingsAccount, SavingsTransaction, TransactionReversal, Installment, RecoveryFollowUp, LoanRescheduleRequest
 from .views import LoanAccountViewSet, SavingsAccountViewSet
 
 
@@ -1107,3 +1107,87 @@ class SourceTransactionReversalTests(LoanAdvanceWorkflowTests):
         response = LoanAccountViewSet.as_view({'post':'reverse_repayment'})(request, pk=self.loan_account.pk)
         self.assertEqual(response.status_code, 400)
         self.assertFalse(TransactionReversal.objects.filter(repayment=repayment).exists())
+
+
+class LoanRecoveryRescheduleTests(LoanAdvanceWorkflowTests):
+    def setUp(self):
+        super().setUp()
+        self.reviewer = get_user_model().objects.create_user(username='reschedule-reviewer')
+        StaffProfile.objects.create(user=self.reviewer, role='accountant', branch=self.branch)
+
+    def test_recovery_followup_records_promise_and_next_action(self):
+        today = timezone.localdate()
+        request = self.factory.post('/api/recovery-followups/', {
+            'loan':self.loan_account.pk, 'follow_up_date':today.isoformat(),
+            'method':'visit', 'outcome':'promise_to_pay',
+            'promise_amount':'150.00', 'promise_date':(today+timedelta(days=3)).isoformat(),
+            'next_follow_up_date':(today+timedelta(days=4)).isoformat(),
+            'notes':'Member requested a short extension.',
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        response = RecoveryFollowUpViewSet.as_view({'post':'create'})(request)
+        self.assertEqual(response.status_code, 201, response.data)
+        item = RecoveryFollowUp.objects.get(pk=response.data['id'])
+        self.assertEqual(item.officer, self.user)
+        self.assertEqual(item.promise_amount, Decimal('150.00'))
+        self.assertEqual(item.outcome, 'promise_to_pay')
+
+    def test_reschedule_requires_independent_approval_and_preserves_balances(self):
+        today = timezone.localdate()
+        request = self.factory.post('/api/loan-reschedules/', {
+            'loan':self.loan_account.pk, 'reference':'RS-ADV-001',
+            'reason':'Member income cycle changed; move installments to monthly dates.',
+            'effective_on':today.isoformat(),
+            'proposed_schedule':[
+                {'installment_id':self.loan_account.installments.get(number=1).pk,
+                 'due_date':(today+timedelta(days=30)).isoformat(),
+                 'remaining_principal':'500.00','remaining_interest':'50.00'},
+                {'installment_id':self.loan_account.installments.get(number=2).pk,
+                 'due_date':(today+timedelta(days=60)).isoformat(),
+                 'remaining_principal':'500.00','remaining_interest':'50.00'},
+            ],
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        created = LoanRescheduleRequestViewSet.as_view({'post':'create'})(request)
+        self.assertEqual(created.status_code, 201, created.data)
+        reschedule_id = created.data['id']
+        self_approval = self.factory.post(f'/api/loan-reschedules/{reschedule_id}/approve/', {}, format='json')
+        force_authenticate(self_approval, user=self.user)
+        denied = LoanRescheduleRequestViewSet.as_view({'post':'approve'})(self_approval, pk=reschedule_id)
+        self.assertEqual(denied.status_code, 400)
+        approval = self.factory.post(f'/api/loan-reschedules/{reschedule_id}/approve/', {}, format='json')
+        force_authenticate(approval, user=self.reviewer)
+        approved = LoanRescheduleRequestViewSet.as_view({'post':'approve'})(approval, pk=reschedule_id)
+        self.assertEqual(approved.status_code, 200, approved.data)
+        first = self.loan_account.installments.get(number=1)
+        second = self.loan_account.installments.get(number=2)
+        self.assertEqual(first.due_date, today+timedelta(days=30))
+        self.assertEqual(second.due_date, today+timedelta(days=60))
+        self.assertEqual(sum((row.principal_due-row.principal_paid for row in self.loan_account.installments.all()),Decimal('0.00')),Decimal('1000.00'))
+        self.assertEqual(sum((row.interest_due-row.interest_paid for row in self.loan_account.installments.all()),Decimal('0.00')),Decimal('100.00'))
+        self.assertEqual(LoanRescheduleRequest.objects.get(pk=reschedule_id).status,'approved')
+
+    def test_reschedule_rejects_changed_schedule_before_approval(self):
+        today = timezone.localdate()
+        first = self.loan_account.installments.get(number=1)
+        second = self.loan_account.installments.get(number=2)
+        request = self.factory.post('/api/loan-reschedules/', {
+            'loan':self.loan_account.pk, 'reference':'RS-ADV-002',
+            'reason':'Reschedule due to seasonal income.',
+            'effective_on':today.isoformat(),
+            'proposed_schedule':[
+                {'installment_id':first.pk,'due_date':(today+timedelta(days=30)).isoformat(),'remaining_principal':'500.00','remaining_interest':'50.00'},
+                {'installment_id':second.pk,'due_date':(today+timedelta(days=60)).isoformat(),'remaining_principal':'500.00','remaining_interest':'50.00'},
+            ],
+        }, format='json')
+        force_authenticate(request, user=self.user)
+        created = LoanRescheduleRequestViewSet.as_view({'post':'create'})(request)
+        self.assertEqual(created.status_code, 201, created.data)
+        first.principal_paid = Decimal('5.00')
+        first.save(update_fields=['principal_paid'])
+        approval = self.factory.post(f"/api/loan-reschedules/{created.data['id']}/approve/", {}, format='json')
+        force_authenticate(approval, user=self.reviewer)
+        response = LoanRescheduleRequestViewSet.as_view({'post':'approve'})(approval, pk=created.data['id'])
+        self.assertEqual(response.status_code, 400)
+        first.refresh_from_db()
+        self.assertEqual(first.due_date,today+timedelta(days=7))
