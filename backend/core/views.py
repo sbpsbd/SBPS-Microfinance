@@ -11,6 +11,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
+
+from .accounting import post_operational_journal
 from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation
 from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer
 
@@ -145,6 +147,11 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
         total_interest = make_schedule(account, application.product, application.requested_periods, disbursed_on)
         account.total_interest = total_interest
         account.save(update_fields=['total_interest'])
+        post_operational_journal(
+            source_reference=f'loan_disbursement:{account.pk}', voucher_no=f'LD-{account.pk:08d}',
+            entry_date=disbursed_on, narration=f'Loan disbursement {account.account_no}', branch=application.member.branch,
+            actor=request.user, debit_items=[('loan_receivable_account', account.principal_amount)], credit_items=[('cash_account', account.principal_amount)],
+        )
         application.status = 'disbursed'
         record_audit(request.user, 'loan.disbursed', account, {'account_no': account.account_no, 'principal_amount': str(account.principal_amount)})
         application.save(update_fields=['status'])
@@ -187,6 +194,18 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
         if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
             loan.status = 'closed'
             loan.save(update_fields=['status'])
+        principal_paid = sum((a.principal_amount for a in repayment.allocations.all()), Decimal('0.00'))
+        interest_paid = sum((a.interest_amount for a in repayment.allocations.all()), Decimal('0.00'))
+        channel_account = {'cash':'cash_account', 'bank':'bank_account', 'bkash':'mobile_money_account', 'nagad':'mobile_money_account', 'other':'mobile_money_account'}[repayment.payment_channel]
+        debit_items = [(channel_account, repayment.amount)]
+        credit_items = []
+        if principal_paid: credit_items.append(('loan_receivable_account', principal_paid))
+        if interest_paid: credit_items.append(('loan_interest_income_account', interest_paid))
+        post_operational_journal(
+            source_reference=f'loan_repayment:{repayment.pk}', voucher_no=f'LR-{repayment.pk:08d}',
+            entry_date=repayment.received_on, narration=f'Loan repayment {repayment.receipt_no}', branch=loan.application.member.branch,
+            actor=request.user, debit_items=debit_items, credit_items=credit_items,
+        )
         record_audit(request.user, 'loan.repayment_collected', repayment, {'amount': str(repayment.amount), 'loan_account': loan.account_no})
         return Response({'receipt_no':repayment.receipt_no,'loan_account':loan.account_no,'amount':repayment.amount,'received_on':repayment.received_on,'allocations':[{'installment':a.installment.number,'principal':a.principal_amount,'interest':a.interest_amount} for a in repayment.allocations.select_related('installment')]},status=status.HTTP_201_CREATED)
 
@@ -235,6 +254,16 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
             if account.balance - data['amount'] < account.product.minimum_balance:
                 raise ValidationError({'amount':f'Withdrawal would breach the minimum balance of {account.product.minimum_balance}.'})
         txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)
+        channel_account = {'cash':'cash_account', 'bank':'bank_account', 'bkash':'mobile_money_account', 'nagad':'mobile_money_account', 'other':'mobile_money_account'}[txn.channel]
+        if txn.transaction_type == 'deposit':
+            debit_items, credit_items = [(channel_account, txn.amount)], [('member_savings_liability_account', txn.amount)]
+        else:
+            debit_items, credit_items = [('member_savings_liability_account', txn.amount)], [(channel_account, txn.amount)]
+        post_operational_journal(
+            source_reference=f'savings_transaction:{txn.pk}', voucher_no=f'SV-{txn.pk:08d}',
+            entry_date=txn.transaction_date, narration=f'Savings {txn.transaction_type} {txn.transaction_no}',
+            branch=account.member.branch, actor=request.user, debit_items=debit_items, credit_items=credit_items,
+        )
         record_audit(request.user, 'savings.transaction_created', txn, {'transaction_type': txn.transaction_type, 'amount': str(txn.amount)})
         return Response({'transaction_no':txn.transaction_no,'account_no':account.account_no,'transaction_type':txn.transaction_type,'amount':txn.amount,'balance':account.balance,'transaction_date':txn.transaction_date},status=status.HTTP_201_CREATED)
 
