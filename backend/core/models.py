@@ -200,6 +200,7 @@ class ChartOfAccount(models.Model):
 
 class JournalEntry(models.Model):
     STATUSES = [('draft','Draft'),('posted','Posted')]
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='journal_entries', null=True, blank=True)
     voucher_no = models.CharField(max_length=60, unique=True)
     entry_date = models.DateField()
     narration = models.TextField()
