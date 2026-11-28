@@ -207,3 +207,40 @@ class JournalEntrySerializer(serializers.ModelSerializer):
             if not debit and not credit:
                 raise serializers.ValidationError('Each journal line must contain a debit or credit amount.')
         return value
+
+
+from .models import TellerClose
+
+
+class TellerCloseSerializer(serializers.ModelSerializer):
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    cash_account_code = serializers.CharField(source='cash_account.code', read_only=True)
+
+    class Meta:
+        model = TellerClose
+        fields = [
+            'id', 'branch', 'branch_name', 'business_date', 'cash_account',
+            'cash_account_code', 'opening_balance', 'expected_balance',
+            'counted_balance', 'variance', 'status', 'notes', 'closed_by',
+            'closed_at',
+        ]
+        read_only_fields = ['expected_balance', 'variance', 'status', 'closed_by', 'closed_at']
+
+    def validate(self, attrs):
+        user = self.context['request'].user
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        assigned = staff_branch(user)
+        if assigned is False:
+            raise serializers.ValidationError({'branch': 'An active staff profile is required.'})
+        if assigned is not None and branch and branch.pk != assigned:
+            raise serializers.ValidationError({'branch': 'You can only close cash for your assigned branch.'})
+        if branch is None:
+            raise serializers.ValidationError({'branch': 'Select a branch.'})
+        account = attrs.get('cash_account', getattr(self.instance, 'cash_account', None))
+        if account and (not account.is_active or account.account_type != 'asset'):
+            raise serializers.ValidationError({'cash_account': 'Select an active asset account used for cash.'})
+        for field in ('opening_balance', 'counted_balance'):
+            value = attrs.get(field)
+            if value is not None and value < 0:
+                raise serializers.ValidationError({field: 'Cash balances cannot be negative.'})
+        return attrs
