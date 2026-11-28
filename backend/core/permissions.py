@@ -20,6 +20,7 @@ RESOURCE_ROLES = {
     'SavingsAccount': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager'},
                        'transact': {'admin', 'manager', 'field_officer', 'cashier'}},
+    'AccountingSettings': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'accountant'}, 'update': {'admin', 'accountant'}},
     'ChartOfAccount': {'read': {'admin', 'manager', 'accountant', 'auditor'},
                        'create': {'admin', 'manager', 'accountant'}, 'update': {'admin', 'manager', 'accountant'}},
     'JournalEntry': {'read': {'admin', 'manager', 'accountant', 'auditor'},
