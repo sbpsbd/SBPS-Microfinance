@@ -1791,6 +1791,24 @@ class WorkingAreaLogViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(log).data)
 
 
+class MemberApprovalViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = Member.objects.select_related('branch', 'samity', 'created_by', 'approved_by').filter(approval_status='pending').order_by('created_at')
+    serializer_class = MemberSerializer
+    permission_classes = [SBPSPermission]
+    search_fields = ['member_no', 'full_name', 'phone']
+    filterset_fields = ['branch', 'samity', 'gender']
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
+
+
+class MemberPassbookAdminViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = MemberPassbook.objects.select_related('member', 'stock', 'issued_by').all()
+    serializer_class = MemberPassbookSerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['member', 'stock', 'status', 'issued_on']
+    search_fields = ['member__member_no', 'member__full_name', 'stock__stock_reference']
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, 'member__branch_id')
+
+
 class MemberGroupViewSet(viewsets.ModelViewSet):
     queryset = MemberGroup.objects.select_related('branch', 'samity').all()
     serializer_class = MemberGroupSerializer
