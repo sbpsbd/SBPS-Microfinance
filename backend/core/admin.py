@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Organization, Branch, StaffProfile, AuditEvent, Samity, Member
+from .models import Organization, Branch, StaffProfile, AuditEvent, Samity, Member, BankStatementLine
 
 @admin.register(Organization)
 class OrganizationAdmin(admin.ModelAdmin):
@@ -144,3 +144,11 @@ class FieldCollectionSheetAdmin(admin.ModelAdmin):
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
+
+
+@admin.register(BankStatementLine)
+class BankStatementLineAdmin(admin.ModelAdmin):
+    list_display = ('transaction_date', 'branch', 'bank_account', 'amount', 'matched_by', 'matched_at')
+    list_filter = ('branch', 'bank_account', 'transaction_date')
+    search_fields = ('external_reference', 'description')
+    readonly_fields = ('matched_journal_line', 'matched_by', 'matched_at', 'created_by', 'created_at')
