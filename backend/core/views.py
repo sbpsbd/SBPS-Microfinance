@@ -13,7 +13,7 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose
+from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings
 from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer
 
 CENT = Decimal('0.01')
@@ -488,6 +488,10 @@ class TellerCloseViewSet(viewsets.ModelViewSet):
         business_date = serializer.validated_data['business_date']
         cash_account = serializer.validated_data['cash_account']
         Branch.objects.select_for_update().get(pk=branch.pk)
+        if not AccountingSettings.objects.filter(pk=1, cash_account=cash_account).exists():
+            raise ValidationError({'cash_account': 'Daily teller close must use the cash account configured in Accounting Settings.'})
+        if TellerClose.objects.filter(branch=branch, cash_account=cash_account, business_date__gt=business_date).exists():
+            raise ValidationError({'business_date': 'A later close already exists. Close dates must be entered in chronological order.'})
 
         previous = TellerClose.objects.filter(
             branch=branch, cash_account=cash_account, business_date__lt=business_date
