@@ -1497,7 +1497,7 @@ class StaffAccessHardeningTests(TestCase):
         self.assertEqual(staff_branch(self.user), self.branch.pk)
 
 
-from .views import LoanProvisioningView, LoanInsuranceView
+from .views import LoanProvisioningView, LoanInsuranceView, report_branch_id
 
 
 class SpecializedFinancialViewAccessTests(TestCase):
@@ -1522,3 +1522,12 @@ class SpecializedFinancialViewAccessTests(TestCase):
         self.profile.save(update_fields=['employment_status'])
         self.assertIsNone(LoanInsuranceView()._role(self.user))
         self.assertIs(LoanInsuranceView()._branch(self.user), False)
+
+    def test_report_branch_helper_rejects_resigned_staff(self):
+        from rest_framework.exceptions import ValidationError
+        self.profile.employment_status = 'resigned'
+        self.profile.save(update_fields=['employment_status'])
+        request = APIRequestFactory().get('/api/reports/trial-balance/')
+        request.user = self.user
+        with self.assertRaises(ValidationError):
+            report_branch_id(request)
