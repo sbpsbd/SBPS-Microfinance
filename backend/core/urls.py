@@ -2,7 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from .views import (
     HealthView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, MemberApprovalViewSet, MemberPassbookAdminViewSet, OnlyMembersInfoViewSet,
-    LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet, LoanAdvanceReceiptViewSet, LoanRebateViewSet, LoanWriteOffViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, RecoveryPerformanceReportView, PortfolioRiskReportView,
+    LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet, LoanAdvanceReceiptViewSet, LoanRebateViewSet, LoanWriteOffViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, LoanProvisioningView, RecoveryPerformanceReportView, PortfolioRiskReportView,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
     BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationReportView, DesignationViewSet, InvestorViewSet, LoanPurposeViewSet, HolidayViewSet, ProcessConfigViewSet, ApprovalCeilingViewSet, ProductMappingViewSet, AccountMappingViewSet, ApplicationSettingViewSet, FamilyGraceRuleViewSet, OpeningBalanceBatchViewSet, MemberOpeningBalanceBatchViewSet,
@@ -62,6 +62,9 @@ urlpatterns = [
     path('reports/operational/<slug:report_key>/', OperationalReportView.as_view(), name='operational-report'),
     path('reports/recovery-performance/', RecoveryPerformanceReportView.as_view(), name='recovery-performance'),
     path('reports/portfolio-risk/', PortfolioRiskReportView.as_view(), name='portfolio-risk'),
+    path('provisioning/', LoanProvisioningView.as_view(), name='loan-provisioning'),
+    path('provisioning/<int:policy_id>/', LoanProvisioningView.as_view(), name='loan-provisioning-policy'),
+    path('provisioning/runs/<int:run_id>/', LoanProvisioningView.as_view(), name='loan-provisioning-run'),
     path('reports/trial-balance/', TrialBalanceReportView.as_view(), name='trial-balance'),
     path('reports/income-expenditure/', IncomeExpenditureReportView.as_view(), name='income-expenditure'),
     path('reports/balance-sheet/', BalanceSheetReportView.as_view(), name='balance-sheet'),
