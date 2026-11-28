@@ -2083,6 +2083,151 @@ class MRADataReportView(APIView):
         raise ValidationError({'report_key': 'Supported MRA extracts: operational-summary, data-readiness.'})
 
 
+class SubledgerReconciliationReportView(APIView):
+    """Current branch-wise loan principal and member savings control-account reconciliation."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request):
+        branch_id = report_branch_id(request)
+        branches = Branch.objects.all().order_by('code')
+        if branch_id is not None:
+            try:
+                branches = branches.filter(pk=int(branch_id))
+            except (TypeError, ValueError):
+                raise ValidationError({'branch_id': 'Provide a valid branch ID.'})
+            if not branches.exists():
+                raise ValidationError({'branch_id': 'Unknown branch ID.'})
+        else:
+            branches = branches.filter(is_active=True)
+        branch_rows = list(branches.values('id', 'code', 'name'))
+        branch_ids = [row['id'] for row in branch_rows]
+
+        settings = AccountingSettings.objects.select_related(
+            'loan_receivable_account', 'member_savings_liability_account'
+        ).filter(pk=1).first()
+        if not settings:
+            return Response({
+                'report': 'subledger-reconciliation',
+                'configuration_error': 'Accounting settings are not configured.',
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        loan_account = settings.loan_receivable_account
+        savings_account = settings.member_savings_liability_account
+        problems = []
+        if not loan_account.is_active or loan_account.account_type != 'asset':
+            problems.append('Loan receivable mapping must be an active asset account.')
+        if not savings_account.is_active or savings_account.account_type != 'liability':
+            problems.append('Member savings mapping must be an active liability account.')
+        if problems:
+            return Response({
+                'report': 'subledger-reconciliation',
+                'configuration_error': problems,
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        loan_subledger = Installment.objects.filter(
+            loan__application__member__branch_id__in=branch_ids
+        ).values('loan__application__member__branch_id').annotate(
+            principal_due=Sum('principal_due'),
+            principal_paid=Sum('principal_paid'),
+        )
+        loan_by_branch = {
+            row['loan__application__member__branch_id']: (
+                (row['principal_due'] or Decimal('0.00')) -
+                (row['principal_paid'] or Decimal('0.00'))
+            ) for row in loan_subledger
+        }
+
+        savings_subledger = SavingsTransaction.objects.filter(
+            account__member__branch_id__in=branch_ids
+        ).values('account__member__branch_id').annotate(
+            deposits=Sum('amount', filter=Q(transaction_type='deposit')),
+            withdrawals=Sum('amount', filter=Q(transaction_type='withdrawal')),
+            interest=Sum('amount', filter=Q(transaction_type='interest')),
+        )
+        savings_by_branch = {
+            row['account__member__branch_id']: (
+                (row['deposits'] or Decimal('0.00')) +
+                (row['interest'] or Decimal('0.00')) -
+                (row['withdrawals'] or Decimal('0.00'))
+            ) for row in savings_subledger
+        }
+
+        gl_rows = JournalLine.objects.filter(
+            entry__status='posted',
+            account_id__in=[loan_account.pk, savings_account.pk],
+        ).values('entry__branch_id', 'account_id').annotate(
+            debit=Sum('debit'), credit=Sum('credit')
+        )
+        gl_by_branch = {}
+        unassigned_gl = {
+            loan_account.pk: Decimal('0.00'),
+            savings_account.pk: Decimal('0.00'),
+        }
+        for row in gl_rows:
+            debit = row['debit'] or Decimal('0.00')
+            credit = row['credit'] or Decimal('0.00')
+            if row['entry__branch_id'] is None:
+                unassigned_gl[row['account_id']] = (
+                    debit - credit if row['account_id'] == loan_account.pk else credit - debit
+                )
+            else:
+                gl_by_branch[(row['entry__branch_id'], row['account_id'])] = (
+                    debit - credit if row['account_id'] == loan_account.pk else credit - debit
+                )
+
+        results = []
+        for branch in branch_rows:
+            loan_sub = loan_by_branch.get(branch['id'], Decimal('0.00'))
+            loan_gl = gl_by_branch.get((branch['id'], loan_account.pk), Decimal('0.00'))
+            savings_sub = savings_by_branch.get(branch['id'], Decimal('0.00'))
+            savings_gl = gl_by_branch.get((branch['id'], savings_account.pk), Decimal('0.00'))
+            loan_difference = loan_sub - loan_gl
+            savings_difference = savings_sub - savings_gl
+            results.append({
+                'branch_id': branch['id'],
+                'branch_code': branch['code'],
+                'branch_name': branch['name'],
+                'loan_principal': {
+                    'subledger_outstanding': loan_sub,
+                    'gl_debit_balance': loan_gl,
+                    'difference': loan_difference,
+                    'reconciled': loan_difference == 0,
+                },
+                'member_savings': {
+                    'subledger_liability': savings_sub,
+                    'gl_credit_balance': savings_gl,
+                    'difference': savings_difference,
+                    'reconciled': savings_difference == 0,
+                },
+                'reconciled': loan_difference == 0 and savings_difference == 0,
+            })
+
+        return Response({
+            'report': 'subledger-reconciliation',
+            'basis': 'current_subledger_snapshot_against_cumulative_posted_gl',
+            'as_of': timezone.localdate(),
+            'branch_id': branch_id,
+            'control_accounts': {
+                'loan_receivable': {'id': loan_account.pk, 'code': loan_account.code, 'name': loan_account.name},
+                'member_savings_liability': {'id': savings_account.pk, 'code': savings_account.code, 'name': savings_account.name},
+            },
+            'branches': results,
+            'unassigned_branch_gl': {
+                'loan_receivable_debit_balance': unassigned_gl[loan_account.pk],
+                'member_savings_credit_balance': unassigned_gl[savings_account.pk],
+                'warning': 'Posted control-account entries without a branch are excluded from branch comparisons.',
+            },
+            'all_reconciled': all(row['reconciled'] for row in results)
+                and all(value == 0 for value in unassigned_gl.values()),
+            'limitations': [
+                'This is a current snapshot, not a historical as-of reconstruction.',
+                'Loan principal excludes interest and separately tracked advance receipts.',
+                'Opening balances must be represented in the corresponding member and loan subledgers as well as the GL.',
+                'Approved write-offs are reflected through reduced installment principal and their posted GL entries.',
+            ],
+        })
+
+
 class BankReconciliationReportView(APIView):
     """Read-only branch-scoped bank statement and unmatched GL movement summary."""
     permission_classes = [SBPSPermission]
