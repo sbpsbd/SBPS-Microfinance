@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from .views import (
-    HealthView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, OnlyMembersInfoViewSet,
+    HealthView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, MemberApprovalViewSet, MemberPassbookAdminViewSet, OnlyMembersInfoViewSet,
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
@@ -15,11 +15,13 @@ router.register('samities-branch', BranchSamityViewSet, basename='branch-samity'
 router.register('employees', EmployeeViewSet, basename='employee')
 router.register('working-area-logs', WorkingAreaLogViewSet, basename='working-area-log')
 router.register('members', MemberViewSet, basename='member')
+router.register('member-approvals', MemberApprovalViewSet, basename='member-approval')
 router.register('member-groups', MemberGroupViewSet, basename='member-group')
 router.register('member-categories', MemberCategoryViewSet, basename='member-category')
 router.register('member-details', MemberDetailViewSet, basename='member-detail')
 router.register('member-passbook-stock', MemberPassbookStockViewSet, basename='member-passbook-stock')
 router.register('member-passbooks', MemberPassbookViewSet, basename='member-passbook')
+router.register('member-passbooks-admin', MemberPassbookAdminViewSet, basename='member-passbook-admin')
 router.register('only-members-info', OnlyMembersInfoViewSet, basename='only-members-info')
 router.register('loan-products', LoanProductViewSet, basename='loan-product')
 router.register('loan-applications', LoanApplicationViewSet, basename='loan-application')
