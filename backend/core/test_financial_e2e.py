@@ -4,7 +4,8 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
-from rest_framework.test import APIRequestFactory, force_authenticate
+from django.urls import reverse
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from .models import (
     AccountingSettings, Branch, ChartOfAccount, Installment, JournalEntry,
@@ -417,4 +418,28 @@ class FinancialLifecycleEndToEndTests(TestCase):
             transaction_no="E2E-SV-CLOSED-001"
         ).exists())
         self.assertEqual(JournalEntry.objects.count(), before)
+
+    def test_savings_transaction_works_through_registered_http_route(self):
+        account = self.create_savings_account("HTTP")
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        response = client.post(
+            reverse("savings-account-transact", kwargs={"pk": account.pk}),
+            {
+                "transaction_no": "E2E-SV-HTTP-001", "transaction_type": "deposit",
+                "amount": "125.00", "transaction_date": timezone.localdate().isoformat(),
+                "channel": "bank",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        account.refresh_from_db()
+        self.assertEqual(account.balance, Decimal("125.00"))
+        self.assertEqual(
+            JournalEntry.objects.filter(
+                source_reference=f"savings_transaction:{account.transactions.get().pk}",
+                status="posted",
+            ).count(),
+            1,
+        )
 
