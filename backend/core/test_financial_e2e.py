@@ -524,7 +524,7 @@ class FinancialLifecycleEndToEndTests(TestCase):
 
     def create_finance_reviewer(self):
         reviewer = get_user_model().objects.create_user(username="finance-e2e-independent-reviewer")
-        StaffProfile.objects.create(user=reviewer, role="accountant", branch=None)
+        StaffProfile.objects.create(user=reviewer, role="accountant", branch=self.branch)
         return reviewer
 
     def test_advance_receipt_application_releases_liability_and_posts_balanced_gl(self):
