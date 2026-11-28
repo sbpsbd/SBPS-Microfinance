@@ -328,7 +328,7 @@ class JournalEntryViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def reverse(self, request, pk=None):
-        original = JournalEntry.objects.select_for_update().select_related('branch').get(pk=self.get_object().pk)
+        original = JournalEntry.objects.select_for_update().get(pk=self.get_object().pk)
         if original.status != 'posted':
             raise ValidationError('Only posted journal entries can be reversed.')
         if original.reversal_of_id:
