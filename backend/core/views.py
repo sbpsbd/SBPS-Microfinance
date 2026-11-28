@@ -277,6 +277,10 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
         serializer = RepaymentInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        if Repayment.objects.filter(receipt_no=data['receipt_no']).exists():
+            raise ValidationError({'receipt_no': 'This receipt number has already been used.'})
+        if data['received_on'] < loan.disbursed_on or data['received_on'] > timezone.localdate():
+            raise ValidationError({'received_on': 'Collection date must be on or after disbursement and cannot be in the future.'})
         installments = list(Installment.objects.select_for_update().filter(loan=loan).exclude(status='paid').order_by('due_date','number'))
         outstanding = sum((item.outstanding for item in installments), Decimal('0.00'))
         if data['amount'] > outstanding:
@@ -352,6 +356,10 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
         data_serializer = SavingsPostingSerializer(data=request.data)
         data_serializer.is_valid(raise_exception=True)
         data = data_serializer.validated_data
+        if SavingsTransaction.objects.filter(transaction_no=data['transaction_no']).exists():
+            raise ValidationError({'transaction_no': 'This transaction number has already been used.'})
+        if data['transaction_date'] < account.opened_on or data['transaction_date'] > timezone.localdate():
+            raise ValidationError({'transaction_date': 'Transaction date must be on or after account opening and cannot be in the future.'})
         if data['transaction_type'] == 'withdrawal':
             if not account.product.is_withdrawable:
                 raise ValidationError('Withdrawals are not allowed for this savings product.')
@@ -362,7 +370,7 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
         if data['transaction_type'] == 'deposit' and data['channel'] == 'cash':
             ensure_collection_sheet_open(request.user, account.member.samity, data['transaction_date'])
         txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)
-        channel_account = {'cash':'cash_account', 'bank':'bank_account', 'bkash':'mobile_money_account', 'nagad':'mobile_money_account', 'other':'mobile_money_account'}[txn.channel]
+        channel_account = {'cash':'cash_account', 'bank':'bank_account', 'bkash':'mobile_money_account', 'nagad':'mobile_money_account', 'other':'other_receipts_account'}[txn.channel]
         if txn.transaction_type == 'deposit':
             debit_items, credit_items = [(channel_account, txn.amount)], [('member_savings_liability_account', txn.amount)]
         else:
