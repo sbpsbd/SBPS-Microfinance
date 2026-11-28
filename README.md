@@ -166,3 +166,12 @@ This import creates **subledger records only** and deliberately does not create 
 - Targets can only be assigned to active staff in the same branch. Branch staff cannot create targets for another branch.
 - `GET /api/reports/recovery-performance/?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD&branch_id=<id>&officer_id=<id>` returns target vs actual loan collections, savings deposits, target achievement percentages, field visits, follow-ups, payment promises, and an overdue portfolio summary with 1–30, 31–60, 61–90, and over-90-day ageing.
 - Collections are attributed to the user recorded on the repayment or savings transaction. Visits and payment promises are attributed to the recovery follow-up officer. This is an operational performance report, not an HR appraisal or official MRA/PKSF return.
+
+
+## Phase 12.8 — portfolio risk, PAR and delinquency analysis
+
+- `GET /api/reports/portfolio-risk/?as_of=YYYY-MM-DD&branch_id=<id>&samity_id=<id>&member_id=<id>&product_id=<id>&loan_account_id=<id>&officer_id=<id>` provides a branch-scoped, read-only portfolio quality snapshot. `as_of` defaults to today; `include_loans=true` includes individual account details.
+- PAR1, PAR30, PAR60 and PAR90 are calculated using the **full outstanding principal** of each active loan that has at least one unpaid installment overdue by the threshold number of days. The denominator is gross outstanding principal for all included active loans. A loan is counted once in each applicable PAR threshold.
+- Delinquency classification uses the oldest unpaid overdue installment: current, 1–29, 30–59, 60–89, and 90+ days. Overdue installment principal and interest are reported separately from the full-loan principal-at-risk exposure.
+- The response includes portfolio totals, PAR ratios, risk-classification totals, overdue ageing, and a samity-level risk breakdown. Optional loan details include account/member, outstanding balances, days past due, and risk class.
+- These are management analytics, not official MRA/PKSF loan classification, provisioning, or write-off calculations. Apply the organization's approved policy and official regulatory instructions before using the figures in statutory returns.
