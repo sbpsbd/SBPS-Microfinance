@@ -1289,6 +1289,8 @@ class LoanProvisioningPhase129Tests(TestCase):
         self.factory=APIRequestFactory()
         self.view=LoanProvisioningView.as_view()
         self.policy_model=LoanProvisionPolicy
+        self.run_model=LoanProvisionRun
+        self.line_model=LoanProvisionLine
         self.creator=get_user_model().objects.create_user(username='provision-creator')
         self.approver=get_user_model().objects.create_user(username='provision-approver')
         org=Organization.objects.create(name='Provision Test',short_name='PRV')
@@ -1325,8 +1327,8 @@ class LoanProvisioningPhase129Tests(TestCase):
         self.assertEqual(first.data['loan_count'],1)
         self.assertEqual(Decimal(first.data['required_provision']),Decimal('50.00'))
         self.assertEqual(first.data['lines'][0]['days_past_due'],45)
-        self.assertEqual(LoanProvisionRun.objects.count(),1)
-        self.assertEqual(LoanProvisionLine.objects.count(),1)
+        self.assertEqual(self.run_model.objects.count(),1)
+        self.assertEqual(self.line_model.objects.count(),1)
 
     def test_creator_cannot_approve_own_policy(self):
         response=self.call_api(self.creator,'post',{
