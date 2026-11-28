@@ -54,11 +54,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # The repository currently has no committed core migration.
-      # Generate it in the CI workspace so checks/tests can run, but do not
-      # treat this ephemeral migration as a production deployment artifact.
-      - name: Generate temporary migration for CI
-        run: python manage.py makemigrations core --noinput
+      - name: Require committed core migrations
+        run: |
+          if ! find core/migrations -maxdepth 1 -type f -name '*.py' ! -name '__init__.py' -print -quit 2>/dev/null | grep -q .; then
+            echo "::error::No committed core migration found. Run the 'Generate Initial Database Migration' workflow and commit its output."
+            exit 1
+          fi
 
       - name: Apply database migrations
         run: python manage.py migrate --noinput
