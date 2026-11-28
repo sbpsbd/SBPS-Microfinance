@@ -16,7 +16,7 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal, RecoveryFollowUp, LoanRescheduleRequest, CollectionTarget
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal, RecoveryFollowUp, LoanRescheduleRequest, CollectionTarget, LoanProvisionPolicy, LoanProvisionRun, LoanProvisionLine
 from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer, RecoveryFollowUpSerializer, LoanRescheduleCreateSerializer, LoanRescheduleRequestSerializer, CollectionTargetSerializer
 
 CENT = Decimal('0.01')
@@ -2865,3 +2865,146 @@ class PortfolioRiskReportView(APIView):
             'loan_detail_included':request.query_params.get('include_loans','').lower() in ('1','true','yes'),
             'caveat':'Operational portfolio-quality analysis only. It does not calculate regulatory loan-loss provisions or official MRA/PKSF classification without approved policy mappings.'
         })
+
+
+class LoanProvisioningView(APIView):
+    """Policy setup, independent approval, and immutable loan provision snapshots."""
+    permission_classes = [IsAuthenticated]
+
+    def _role(self, user):
+        if user.is_superuser: return 'admin'
+        profile = getattr(user, 'staffprofile', None)
+        if not profile or not profile.is_active: return None
+        return profile.role
+
+    def _branch(self, user):
+        if user.is_superuser: return None
+        profile = getattr(user, 'staffprofile', None)
+        if not profile or not profile.is_active: return False
+        if profile.branch_id is None and profile.role not in ('admin','manager'): return False
+        return profile.branch_id
+
+    def get(self, request, run_id=None):
+        role = self._role(request.user)
+        if role not in {'admin','manager','accountant','auditor'}:
+            return Response({'detail':'Not permitted.'}, status=403)
+        if run_id:
+            run = get_object_or_404(LoanProvisionRun.objects.select_related('policy','branch').prefetch_related('lines'), pk=run_id)
+            allowed = self._branch(request.user)
+            if allowed is False or (allowed is not None and run.branch_id != allowed):
+                return Response({'detail':'Not permitted for this branch.'}, status=403)
+            return Response(self._run_data(run))
+        policies = LoanProvisionPolicy.objects.all()
+        return Response([{'id':p.id,'reference':p.reference,'name':p.name,'effective_from':p.effective_from,'rules':p.rules,'status':p.status,'requested_by':p.requested_by_id,'approved_by':p.approved_by_id} for p in policies])
+
+    def post(self, request, policy_id=None):
+        role = self._role(request.user)
+        if role not in {'admin','accountant'}:
+            return Response({'detail':'Only administrators or accountants may configure provisioning.'}, status=403)
+        if policy_id and request.data.get('action') == 'approve':
+            with transaction.atomic():
+                policy = LoanProvisionPolicy.objects.select_for_update().get(pk=policy_id)
+                if policy.status != 'pending':
+                    raise ValidationError('Only pending policies can be approved.')
+                if policy.requested_by_id == request.user.id:
+                    raise ValidationError('The policy creator cannot approve their own policy.')
+                policy.status='approved'; policy.approved_by=request.user; policy.approved_at=timezone.now()
+                policy.save(update_fields=['status','approved_by','approved_at'])
+                record_audit(request.user,'loan.provision_policy_approved',policy,{'reference':policy.reference})
+            return Response({'id':policy.id,'status':policy.status,'approved_by':policy.approved_by_id})
+        if policy_id and request.data.get('action') == 'reject':
+            reason=str(request.data.get('reason','')).strip()
+            if not reason: raise ValidationError({'reason':'A rejection reason is required.'})
+            with transaction.atomic():
+                policy=LoanProvisionPolicy.objects.select_for_update().get(pk=policy_id)
+                if policy.status != 'pending': raise ValidationError('Only pending policies can be rejected.')
+                if policy.requested_by_id == request.user.id: raise ValidationError('The policy creator cannot reject their own policy.')
+                policy.status='rejected'; policy.rejected_by=request.user; policy.rejected_at=timezone.now(); policy.rejection_reason=reason
+                policy.save(update_fields=['status','rejected_by','rejected_at','rejection_reason'])
+                record_audit(request.user,'loan.provision_policy_rejected',policy,{'reference':policy.reference,'reason':reason})
+            return Response({'id':policy.id,'status':policy.status})
+        if policy_id:
+            return Response({'detail':'Unsupported policy action.'},status=400)
+        if request.data.get('action') == 'run':
+            return self._create_run(request, role)
+        data=request.data
+        rules=data.get('rules')
+        if not isinstance(rules,list) or not rules:
+            raise ValidationError({'rules':'Provide at least one DPD rate band.'})
+        normalized=[]
+        previous_max=-1
+        for index,rule in enumerate(rules):
+            try:
+                minimum=int(rule['min_dpd']); maximum=rule.get('max_dpd')
+                maximum=None if maximum in (None,'') else int(maximum)
+                rate=Decimal(str(rule['rate_percent']))
+            except (KeyError,TypeError,ValueError,ArithmeticError):
+                raise ValidationError({'rules':f'Invalid rule at position {index+1}.'})
+            if minimum < 0 or (maximum is not None and maximum < minimum) or rate < 0 or rate > 100:
+                raise ValidationError({'rules':'DPD bands must be nonnegative, ordered, and rates between 0 and 100.'})
+            if minimum <= previous_max:
+                raise ValidationError({'rules':'DPD bands must not overlap and must be ordered.'})
+            if index and normalized[-1]['max_dpd'] is None:
+                raise ValidationError({'rules':'An open-ended band must be the final band.'})
+            normalized.append({'min_dpd':minimum,'max_dpd':maximum,'rate_percent':str(rate)})
+            previous_max=maximum if maximum is not None else 10**9
+        if normalized[0]['min_dpd'] != 0 or normalized[-1]['max_dpd'] is not None:
+            raise ValidationError({'rules':'Bands must start at day 0 and end with an open-ended max_dpd=null band.'})
+        policy=LoanProvisionPolicy.objects.create(
+            name=str(data.get('name','')).strip(), reference=str(data.get('reference','')).strip(),
+            effective_from=data.get('effective_from'), rules=normalized, notes=str(data.get('notes','')),
+            status='pending', requested_by=request.user,
+        )
+        if not policy.name or not policy.reference:
+            raise ValidationError({'name':'Name and reference are required.'})
+        record_audit(request.user,'loan.provision_policy_created',policy,{'reference':policy.reference,'rules':normalized})
+        return Response({'id':policy.id,'reference':policy.reference,'status':policy.status,'rules':policy.rules},status=201)
+
+    @transaction.atomic
+    def _create_run(self, request, role):
+        if role not in {'admin','accountant'}:
+            return Response({'detail':'Only administrators or accountants may generate provision runs.'},status=403)
+        policy=get_object_or_404(LoanProvisionPolicy.objects.select_for_update(),pk=request.data.get('policy_id'),status='approved')
+        as_of=request.data.get('as_of')
+        try: as_of=date.fromisoformat(as_of) if as_of else timezone.localdate()
+        except (TypeError,ValueError): raise ValidationError({'as_of':'Use YYYY-MM-DD.'})
+        if as_of < policy.effective_from: raise ValidationError({'as_of':'Date is before the policy effective date.'})
+        allowed=self._branch(request.user)
+        if allowed is False: return Response({'detail':'No authorized branch.'},status=403)
+        branch_id=request.data.get('branch_id')
+        if allowed is not None:
+            if branch_id and str(branch_id) != str(allowed): return Response({'detail':'Cannot generate another branch.'},status=403)
+            branch_id=allowed
+        else:
+            branch_id=int(branch_id) if branch_id else None
+        branch=Branch.objects.filter(pk=branch_id).first() if branch_id else None
+        if branch_id and not branch: raise ValidationError({'branch_id':'Unknown branch.'})
+        run,created=LoanProvisionRun.objects.get_or_create(policy=policy,branch=branch,as_of=as_of,defaults={'created_by':request.user})
+        if not created: return Response(self._run_data(run),status=200)
+        rules=policy.rules
+        loans=LoanAccount.objects.filter(status='active').select_related('application__member__branch').prefetch_related('installments')
+        if branch: loans=loans.filter(application__member__branch=branch)
+        totals_principal=Decimal('0.00'); totals_provision=Decimal('0.00'); count=0
+        for loan in loans:
+            principal=Decimal('0.00'); interest=Decimal('0.00'); dpd=0
+            for inst in loan.installments.all():
+                p=max(Decimal('0.00'),inst.principal_due-inst.principal_paid)
+                i=max(Decimal('0.00'),inst.interest_due-inst.interest_paid)
+                principal += p; interest += i
+                if inst.due_date < as_of and (p+i)>0:
+                    dpd=max(dpd,(as_of-inst.due_date).days)
+            if principal <= 0: continue
+            selected=next((r for r in rules if dpd >= r['min_dpd'] and (r['max_dpd'] is None or dpd <= r['max_dpd'])),None)
+            if selected is None: raise ValidationError({'rules':f'No provision band covers {dpd} days past due.'})
+            rate=Decimal(selected['rate_percent'])
+            amount=(principal*rate/Decimal('100')).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+            member=loan.application.member
+            LoanProvisionLine.objects.create(run=run,loan=loan,member_no=member.member_no,member_name=member.full_name,account_no=loan.account_no,days_past_due=dpd,risk_band=f"{selected['min_dpd']}+" if selected['max_dpd'] is None else f"{selected['min_dpd']}-{selected['max_dpd']}",rate_percent=rate,principal_outstanding=principal,interest_outstanding=interest,provision_amount=amount)
+            totals_principal += principal; totals_provision += amount; count += 1
+        run.loan_count=count; run.principal_outstanding=totals_principal; run.required_provision=totals_provision
+        run.save(update_fields=['loan_count','principal_outstanding','required_provision'])
+        record_audit(request.user,'loan.provision_run_finalized',run,{'policy':policy.reference,'as_of':as_of.isoformat(),'loans':count,'required_provision':str(totals_provision)})
+        return Response(self._run_data(run),status=201)
+
+    def _run_data(self,run):
+        return {'id':run.id,'policy_id':run.policy_id,'policy_reference':run.policy.reference,'branch_id':run.branch_id,'as_of':run.as_of,'status':run.status,'loan_count':run.loan_count,'principal_outstanding':run.principal_outstanding,'required_provision':run.required_provision,'created_by':run.created_by_id,'created_at':run.created_at,'lines':[{'loan_id':x.loan_id,'account_no':x.account_no,'member_no':x.member_no,'member_name':x.member_name,'days_past_due':x.days_past_due,'risk_band':x.risk_band,'rate_percent':x.rate_percent,'principal_outstanding':x.principal_outstanding,'interest_outstanding':x.interest_outstanding,'provision_amount':x.provision_amount} for x in run.lines.all()]}
