@@ -106,3 +106,15 @@ StaffProfile.objects.update_or_create(user=user, defaults={'branch': branch, 'ro
 - Existing journal entries remain nullable at the database level for backward-compatible migration. Review and assign a branch to historical entries before relying on branch reports; unassigned entries are excluded from a branch-specific report.
 
 **Migration and validation required:** run `python manage.py makemigrations core`, `python manage.py migrate`, and `python manage.py check`; add tests for branch isolation and consolidated totals. This change has not been runtime-tested and must not be used with live financial data until migration, tests and security review are complete.
+
+
+## Phase 6.4 – operational transaction posting
+
+- Added a single organization-wide `AccountingSettings` record configured in Django admin. Map cash, bank, mobile-money clearing, loan receivable, loan interest income and member savings liability accounts before enabling operations.
+- Loan disbursements automatically create a posted journal: debit loan receivable, credit cash. The current disbursement API has no payout-channel input, so disbursement is treated as cash until that workflow is extended.
+- Loan repayments automatically create a posted journal using actual repayment allocations: debit the received channel account, credit loan receivable for principal and loan interest income for interest.
+- Savings deposits and withdrawals automatically create posted journals using the selected cash/bank/mobile channel and the member savings liability account.
+- Generated journals carry the source branch, actor, source reference and posted metadata. A unique source reference prevents duplicate journal creation on retry; the operation and journal are inside the same database transaction.
+- Configure the mappings in Django admin before collecting/disbursing. Do not post operational transactions until every mapped account is selected, active, and correctly classified.
+
+**Scope and controls:** Savings interest accrual, loan write-offs, fees, reversals/refunds, teller reconciliation, channel settlement, and payout-channel selection for disbursement are not included. Automated journals are system-generated and immediately posted as part of the source transaction; they do not use the manual journal maker-checker action. Run migrations and tests before any live use.
