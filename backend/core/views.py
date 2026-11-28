@@ -106,7 +106,8 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
             raise ValidationError('The applicant who created this application cannot approve it.')
         if application.status != 'submitted':
             raise ValidationError('Only submitted applications can be approved.')
-        application.status = 'approved'\n        record_audit(request.user, 'loan_application.approved', application, {'review_note': application.review_note})
+        application.status = 'approved'
+        record_audit(request.user, 'loan_application.approved', application, {'review_note': application.review_note})
         application.reviewed_by = request.user
         application.reviewed_at = timezone.now()
         application.review_note = str(request.data.get('note',''))[:2000]
@@ -123,7 +124,8 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
             raise ValidationError('Only submitted applications can be rejected.')
         note = str(request.data.get('note','')).strip()
         if not note: raise ValidationError({'note':'A rejection reason is required.'})
-        application.status = 'rejected'\n        record_audit(request.user, 'loan_application.rejected', application, {'review_note': note[:2000]})
+        application.status = 'rejected'
+        record_audit(request.user, 'loan_application.rejected', application, {'review_note': note[:2000]})
         application.reviewed_by = request.user
         application.reviewed_at = timezone.now()
         application.review_note = note[:2000]
@@ -143,7 +145,8 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
         total_interest = make_schedule(account, application.product, application.requested_periods, disbursed_on)
         account.total_interest = total_interest
         account.save(update_fields=['total_interest'])
-        application.status = 'disbursed'\n        record_audit(request.user, 'loan.disbursed', account, {'account_no': account.account_no, 'principal_amount': str(account.principal_amount)})
+        application.status = 'disbursed'
+        record_audit(request.user, 'loan.disbursed', account, {'account_no': account.account_no, 'principal_amount': str(account.principal_amount)})
         application.save(update_fields=['status'])
         return Response(LoanAccountSerializer(account).data, status=status.HTTP_201_CREATED)
 
@@ -184,7 +187,8 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
         if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
             loan.status = 'closed'
             loan.save(update_fields=['status'])
-        record_audit(request.user, 'loan.repayment_collected', repayment, {'amount': str(repayment.amount), 'loan_account': loan.account_no})\n        return Response({'receipt_no':repayment.receipt_no,'loan_account':loan.account_no,'amount':repayment.amount,'received_on':repayment.received_on,'allocations':[{'installment':a.installment.number,'principal':a.principal_amount,'interest':a.interest_amount} for a in repayment.allocations.select_related('installment')]},status=status.HTTP_201_CREATED)
+        record_audit(request.user, 'loan.repayment_collected', repayment, {'amount': str(repayment.amount), 'loan_account': loan.account_no})
+        return Response({'receipt_no':repayment.receipt_no,'loan_account':loan.account_no,'amount':repayment.amount,'received_on':repayment.received_on,'allocations':[{'installment':a.installment.number,'principal':a.principal_amount,'interest':a.interest_amount} for a in repayment.allocations.select_related('installment')]},status=status.HTTP_201_CREATED)
 
 
 from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry
@@ -230,7 +234,8 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
                 raise ValidationError({'amount':f'Insufficient savings balance. Available: {account.balance}.'})
             if account.balance - data['amount'] < account.product.minimum_balance:
                 raise ValidationError({'amount':f'Withdrawal would breach the minimum balance of {account.product.minimum_balance}.'})
-        txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)\n        record_audit(request.user, 'savings.transaction_created', txn, {'transaction_type': txn.transaction_type, 'amount': str(txn.amount)})
+        txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)
+        record_audit(request.user, 'savings.transaction_created', txn, {'transaction_type': txn.transaction_type, 'amount': str(txn.amount)})
         return Response({'transaction_no':txn.transaction_no,'account_no':account.account_no,'transaction_type':txn.transaction_type,'amount':txn.amount,'balance':account.balance,'transaction_date':txn.transaction_date},status=status.HTTP_201_CREATED)
 
 class ChartOfAccountViewSet(viewsets.ModelViewSet):
@@ -265,10 +270,13 @@ class JournalEntryViewSet(viewsets.ModelViewSet):
             raise ValidationError({'totals':f'Journal is not balanced. Debit {debit_total}; credit {credit_total}.'})
         if any(not line.account.is_active for line in lines):
             raise ValidationError('Inactive chart-of-account codes cannot be posted.')
-        if entry.created_by_id == request.user.id:\n            raise ValidationError('Maker-checker rule: the journal creator cannot post their own entry.')\n        entry.status = 'posted'
+        if entry.created_by_id == request.user.id:
+            raise ValidationError('Maker-checker rule: the journal creator cannot post their own entry.')
+        entry.status = 'posted'
         entry.posted_by = request.user
         entry.posted_at = timezone.now()
-        entry.save(update_fields=['status','posted_by','posted_at'])\n        record_audit(request.user, 'journal_entry.posted', entry, {'voucher_no': entry.voucher_no})
+        entry.save(update_fields=['status','posted_by','posted_at'])
+        record_audit(request.user, 'journal_entry.posted', entry, {'voucher_no': entry.voucher_no})
         return Response(self.get_serializer(entry).data)
 
 
