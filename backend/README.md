@@ -212,3 +212,28 @@ Available common filters: `date_from`, `date_to`, `branch_id`, `samity_id`, `mem
 The following requested report families are still pending and must not be treated as implemented: write-off/pre-write-off and post-write-off history; rebate and advance adjustment; DPS maturity/monthly information and interest payable; member/samity/office transfers and category transfers; savings withdrawal special/memberwise reports; account closing; zero-balance and inactive-member lists; loan classification, dual-loan and special collections; FOWise/changes/working logs; office dashboards; balance comparative and passbook/POMIS reconciliation; provision calculations; MRA/PKSF POMIS and quarterly supplementary statements; head-office consolidation; PDF/Excel export and Android report screens.
 
 **Verification status:** code and routes have been committed and statically reviewed. Django runtime checks, database migrations, report fixture tests, performance tests and regulatory reconciliation have not yet been run. Do not submit MRA/PKSF reports from this preliminary implementation. POMIS/MRA/PKSF reports need formally agreed definitions, reporting-period rules and reconciliation against the applicable current regulator templates before release.
+
+
+## Phase 7.2 – preliminary PKSF POMIS data extracts
+
+Three read-only, branch-scoped data extracts are available under `/api/reports/pksf/{report_key}/`:
+
+- `pomis-1` – savings opening balance, period deposits, withdrawals, interest and closing balance grouped by gender.
+- `pomis-2` – period loan disbursement and repayment, principal/interest recovered, and outstanding portfolio grouped by gender.
+- `pomis-3` – installment overdue ageing as of `date_to`, using 1–30, 31–60, 61–90 and over-90-day buckets.
+
+Example:
+```text
+GET /api/reports/pksf/pomis-1/?date_from=2026-11-01&date_to=2026-11-30&branch_id=1
+GET /api/reports/pksf/pomis-2/?date_from=2026-11-01&date_to=2026-11-30
+GET /api/reports/pksf/pomis-3/?date_from=2026-11-30&date_to=2026-11-30
+```
+
+These are **preliminary data extracts, not official PKSF/MRA submission templates**. POMIS-1 currently combines all savings products because the model does not yet classify regular/voluntary/other savings. Member admission, cancellation and transfer history is not stored, so historic member movement counts cannot be reconstructed. POMIS-2 uses installment allocations for principal/interest recovery and does not yet model write-offs, rebates or rescheduling. POMIS-3 is contractual days-past-due ageing; it is not the official overdue-type classification/provision matrix. Validate every indicator and template against the current PKSF version before use.
+
+Official background references used to shape the data model:
+- PKSF PRA Guideline (Version 3) contains indicators linked to POMIS-1 and POMIS-2: https://pksf.org.bd/wp-content/uploads/2018/07/PRA-Guideline-for-Version-3.pdf
+- MRA legislative information and amendments: https://mra.gov.bd/pages/legislative-informations
+- MRA notifications/circulars: https://mra.gov.bd/pages/notification-circulars
+
+**Still pending in Phase 7.2:** POMIS-4/5/6 official mapping, POMIS-5A notes/write-off, quarterly supplementary reports, MRA MFI-01 onward, branch/office consolidation, provision matrix and regulator-specific Excel templates. No official file should be submitted from these preliminary endpoints.
