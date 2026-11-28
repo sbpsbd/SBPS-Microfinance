@@ -44,6 +44,7 @@ router.register('account-mappings', AccountMappingViewSet, basename='account-map
 router.register('application-settings', ApplicationSettingViewSet, basename='application-setting')
 router.register('family-grace-rules', FamilyGraceRuleViewSet, basename='family-grace-rule')
 router.register('opening-balance-batches', OpeningBalanceBatchViewSet, basename='opening-balance-batch')
+router.register('member-opening-balance-batches', MemberOpeningBalanceBatchViewSet, basename='member-opening-balance-batch')
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
     path('approvals/queue/', ApprovalQueueView.as_view(), name='approval-queue'),
