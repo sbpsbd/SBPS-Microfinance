@@ -3,7 +3,9 @@ from rest_framework.permissions import BasePermission, SAFE_METHODS
 # Explicit resource/action policy. Keep sensitive configuration and ledger writes
 # out of field and cashier roles even when they have general create permissions.
 RESOURCE_ROLES = {
-    'Branch': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}},
+    'Branch': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'}, 'create': {'admin'}, 'update': {'admin'}},
+    'StaffProfile': {'read': {'admin', 'manager', 'accountant', 'auditor'}, 'create': {'admin', 'manager'}, 'update': {'admin', 'manager'}},
+    'WorkingAreaLog': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'auditor'}, 'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}, 'submit': {'field_officer'}, 'approve': {'admin', 'manager'}},
     'Samity': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
                'create': {'admin', 'manager', 'field_officer'}, 'update': {'admin', 'manager', 'field_officer'}},
     'Member': {'read': {'admin', 'manager', 'accountant', 'field_officer', 'cashier', 'auditor'},
