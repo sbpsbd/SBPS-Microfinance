@@ -427,3 +427,68 @@ class OfficeModuleAPITests(TestCase):
         }, context={'request': type('Request', (), {'user': self.officer})()})
         self.assertFalse(serializer.is_valid())
         self.assertIn('samity', serializer.errors)
+
+
+from rest_framework.test import APIRequestFactory, force_authenticate
+from .models import Member, MemberGroup, MemberCategory, MemberPassbookStock, MemberPassbook, MemberDetail
+from .serializers import MemberGroupSerializer
+from .views import MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, OnlyMembersInfoViewSet
+
+
+class MemberModuleAPITests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.org = Organization.objects.create(name='Member Test Org', short_name='MTO')
+        self.branch = Branch.objects.create(organization=self.org, name='Main Office', code='MEM-01')
+        self.samity = Samity.objects.create(branch=self.branch, code='MEM-SAM-01', name='Test Samity')
+        self.admin = get_user_model().objects.create_superuser(username='member-admin', email='member-admin@example.test', password='test')
+        self.officer = get_user_model().objects.create_user(username='member-officer')
+        StaffProfile.objects.create(user=self.officer, branch=self.branch, role='field_officer', employee_id='MEM-EMP-01')
+        self.manager = get_user_model().objects.create_user(username='member-manager')
+        StaffProfile.objects.create(user=self.manager, branch=self.branch, role='manager', employee_id='MEM-MGR-01')
+
+    def test_member_registration_requires_separate_approval(self):
+        request = self.factory.post('/api/members/', {
+            'branch': self.branch.pk, 'samity': self.samity.pk,
+            'member_no': 'MB-001', 'full_name': 'Test Member', 'gender': 'female',
+        }, format='json')
+        force_authenticate(request, user=self.officer)
+        response = MemberViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 201)
+        member = Member.objects.get(member_no='MB-001')
+        self.assertEqual(member.approval_status, 'pending')
+        self.assertEqual(member.created_by_id, self.officer.pk)
+        request = self.factory.post('/api/members/%s/approve/' % member.pk)
+        force_authenticate(request, user=self.manager)
+        response = MemberViewSet.as_view({'post': 'approve'})(request, pk=member.pk)
+        self.assertEqual(response.status_code, 200)
+        member.refresh_from_db()
+        self.assertEqual(member.approval_status, 'approved')
+        self.assertEqual(member.approved_by_id, self.manager.pk)
+
+    def test_member_group_must_belong_to_same_branch(self):
+        other_branch = Branch.objects.create(organization=self.org, name='Other Office', code='MEM-02')
+        other_samity = Samity.objects.create(branch=other_branch, code='MEM-SAM-02', name='Other Samity')
+        serializer = MemberGroupSerializer(data={'branch': self.branch.pk, 'samity': other_samity.pk, 'code': 'GR-1', 'name': 'Group 1'}, context={'request': type('Request', (), {'user': self.officer})()})
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('samity', serializer.errors)
+
+    def test_passbook_stock_range_and_issue_are_controlled(self):
+        member = Member.objects.create(branch=self.branch, samity=self.samity, member_no='MB-002', full_name='Approved Member', approval_status='approved')
+        stock = MemberPassbookStock.objects.create(branch=self.branch, stock_reference='PB-2026-01', serial_start=100, serial_end=101, received_on=date(2026, 11, 28), received_quantity=2, created_by=self.admin)
+        request = self.factory.post('/api/member-passbooks/', {'member': member.pk, 'stock': stock.pk, 'serial_no': 100, 'issued_on': '2026-11-28'}, format='json')
+        force_authenticate(request, user=self.admin)
+        response = MemberPassbookViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 201)
+        stock.refresh_from_db()
+        self.assertEqual(stock.available_quantity, 1)
+
+    def test_member_details_and_only_members_info(self):
+        member = Member.objects.create(branch=self.branch, member_no='MB-003', full_name='Detail Member')
+        detail = MemberDetail.objects.create(member=member, village='Newargachha', upazila='Ullapara')
+        request = self.factory.get('/api/only-members-info/')
+        force_authenticate(request, user=self.admin)
+        response = OnlyMembersInfoViewSet.as_view({'get': 'list'})(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any(row['member_no'] == 'MB-003' for row in response.data))
+        self.assertEqual(detail.member_id, member.pk)
