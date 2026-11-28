@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     HealthView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, MemberApprovalViewSet, MemberPassbookAdminViewSet, OnlyMembersInfoViewSet,
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet, LoanAdvanceReceiptViewSet, LoanRebateViewSet, LoanWriteOffViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, LoanProvisioningView, LoanInsuranceView, RecoveryPerformanceReportView, PortfolioRiskReportView,
-    SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
+    SavingsProductViewSet, SavingsAccountViewSet, SavingsSchemeViewSet, SavingsMaturityQuoteViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
     BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationReportView, DesignationViewSet, InvestorViewSet, LoanPurposeViewSet, HolidayViewSet, ProcessConfigViewSet, ApprovalCeilingViewSet, ProductMappingViewSet, AccountMappingViewSet, ApplicationSettingViewSet, FamilyGraceRuleViewSet, OpeningBalanceBatchViewSet, MemberOpeningBalanceBatchViewSet,
 )
@@ -34,6 +34,8 @@ router.register('collection-targets', CollectionTargetViewSet, basename='collect
 router.register('loan-reschedules', LoanRescheduleRequestViewSet, basename='loan-reschedule')
 router.register('savings-products', SavingsProductViewSet, basename='savings-product')
 router.register('savings-accounts', SavingsAccountViewSet, basename='savings-account')
+router.register('savings-schemes', SavingsSchemeViewSet, basename='savings-scheme')
+router.register('savings-maturity-quotes', SavingsMaturityQuoteViewSet, basename='savings-maturity-quote')
 router.register('chart-of-accounts', ChartOfAccountViewSet, basename='chart-of-account')
 router.register('journal-entries', JournalEntryViewSet, basename='journal-entry')
 router.register('teller-closes', TellerCloseViewSet, basename='teller-close')
