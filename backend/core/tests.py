@@ -666,3 +666,87 @@ class MemberOpeningBalanceAPITests(TestCase):
         response = MemberOpeningBalanceBatchViewSet.as_view({'post': 'create'})(request)
         self.assertEqual(response.status_code, 400)
         self.assertFalse(MemberOpeningBalanceBatch.objects.filter(reference='MOB-BAD-2026').exists())
+
+
+
+from .models import ApprovalCeiling, LoanPurpose, ProductMapping, LoanApplication, LoanProduct
+from .views import LoanApplicationViewSet
+
+
+class LoanApprovalCeilingWorkflowTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        User = get_user_model()
+        self.maker = User.objects.create_user(username='loan-maker')
+        self.first = User.objects.create_user(username='loan-first-approver')
+        self.second = User.objects.create_user(username='loan-second-approver')
+        self.over_limit = User.objects.create_user(username='loan-limited-approver')
+        organization = Organization.objects.create(name='Loan Approval Test', short_name='LAT')
+        self.branch = Branch.objects.create(organization=organization, name='Loan Branch', code='LAT')
+        StaffProfile.objects.create(user=self.maker, role='field_officer', branch=self.branch)
+        StaffProfile.objects.create(user=self.first, role='manager', branch=self.branch)
+        StaffProfile.objects.create(user=self.second, role='admin', branch=self.branch)
+        StaffProfile.objects.create(user=self.over_limit, role='manager', branch=self.branch)
+        self.member = Member.objects.create(
+            branch=self.branch, member_no='LAT-M1', full_name='Approved borrower',
+            status='active', approval_status='approved',
+        )
+        self.product = LoanProduct.objects.create(
+            name='Approval Test Loan', code='LAT-LN', annual_interest_rate=10,
+            min_amount=100, max_amount=50000, min_periods=1, max_periods=52,
+        )
+        self.application = LoanApplication.objects.create(
+            member=self.member, product=self.product, requested_amount=Decimal('20000.00'),
+            requested_periods=10, purpose='Business', applied_by=self.maker,
+        )
+
+    def approve_as(self, user, application=None):
+        application = application or self.application
+        request = self.factory.post(f'/api/loan-applications/{application.pk}/approve/', {'note': 'Reviewed'}, format='json')
+        force_authenticate(request, user=user)
+        return LoanApplicationViewSet.as_view({'post': 'approve'})(request, pk=application.pk)
+
+    def test_ceiling_enforces_amount_and_requires_two_distinct_approvers(self):
+        ApprovalCeiling.objects.create(
+            role='manager', loan_product=self.product, maximum_amount=Decimal('25000.00'),
+            requires_second_approval=True,
+        )
+        first_response = self.approve_as(self.first)
+        self.assertEqual(first_response.status_code, 200, first_response.data)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, 'pending_second_approval')
+        self.assertEqual(self.application.first_approved_by_id, self.first.pk)
+
+        same_approver = self.approve_as(self.first)
+        self.assertEqual(same_approver.status_code, 400)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, 'pending_second_approval')
+
+        second_response = self.approve_as(self.second)
+        self.assertEqual(second_response.status_code, 200, second_response.data)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, 'approved')
+        self.assertEqual(self.application.second_approved_by_id, self.second.pk)
+
+    def test_approver_cannot_exceed_configured_ceiling(self):
+        ApprovalCeiling.objects.create(
+            role='manager', loan_product=self.product, maximum_amount=Decimal('10000.00'),
+            requires_second_approval=False,
+        )
+        response = self.approve_as(self.first)
+        self.assertEqual(response.status_code, 400)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, 'submitted')
+
+    def test_more_specific_product_ceiling_overrides_general_ceiling(self):
+        ApprovalCeiling.objects.create(
+            role='manager', maximum_amount=Decimal('10000.00'), requires_second_approval=False,
+        )
+        ApprovalCeiling.objects.create(
+            role='manager', loan_product=self.product, maximum_amount=Decimal('25000.00'),
+            requires_second_approval=False,
+        )
+        response = self.approve_as(self.first)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, 'approved')
