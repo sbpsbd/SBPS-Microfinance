@@ -6,7 +6,7 @@ A bilingual (Bangla/English) microfinance management platform for South Bangla P
 
 ## Project status
 
-Phase 1 foundation. This repository is being initialized; it is not yet production-ready and must not be used for real member or financial records.
+Development foundation with member/samity and loan workflow APIs. The application has not yet been run or independently tested; it is not production-ready and must not be used for real member or financial records.
 
 ## Planned architecture
 
@@ -18,7 +18,7 @@ Phase 1 foundation. This repository is being initialized; it is not yet producti
 
 ## Planned modules
 
-Member and samity management, loan applications and approvals, disbursement, repayment collection, savings, accounting, staff permissions, audit trails, and MRA/PKSF reporting.
+Implemented foundation: member and samity records, loan product setup, loan applications, approval/rejection, disbursement schedule generation, repayment receipts and installment allocations. Planned: savings, double-entry accounting, branch-scoped permissions, audit controls, and MRA/PKSF reporting.
 
 ## Security and data
 
@@ -44,4 +44,4 @@ See `android/README.md` for the Expo development steps.
 
 ## Current limitations
 
-The current commit provides the project scaffold and introductory UI only. It does not yet implement real member registration, loan accounting, collections, savings transactions, production authentication, branch-level authorization, offline synchronization, or regulatory reports. Do not enter real member identities or financial transactions.
+The web and Android clients remain introductory UI shells. Backend loan workflows are implemented as development features, but they are not connected to the clients and do not post to a general ledger. Production authentication, branch-level authorization, maker-checker enforcement, immutable audit, offline synchronization, and regulatory reports remain outstanding. Do not enter real member identities or financial transactions.
