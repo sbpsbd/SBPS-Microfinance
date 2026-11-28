@@ -23,9 +23,11 @@ This is an active development project, not a production-ready financial system. 
 - Chart of accounts, journal entries, operational journal posting, and financial reports
 - Role-based permissions and branch scoping
 - Audit events, maker-checker workflows, teller closing, field collection sheets, and journal reversals
+- Setup masters: designations, investors, loan purposes, holidays, process/time configuration, approval ceilings, product mappings, account mappings, application settings, and family grace rules
+- Bank statement capture, one-to-one matching against posted GL lines, and reconciliation summary reports
 - Preliminary operational, PKSF-style, and MRA-oriented report extracts
 
-These features require full runtime testing, accounting reconciliation, security review, and regulatory validation. Preliminary report extracts are not official MRA/PKSF submissions or compliance certificates.
+Setup masters currently provide audited, role-protected CRUD APIs and Django Admin maintenance. Approval ceilings, process/time rules, product/account mappings, and family grace rules are stored as configuration but are not yet enforced by all transaction workflows. Investor records do not yet create investment receipts or liabilities; application settings do not yet control every frontend behavior. The web and Android clients are not yet connected to these APIs. These features require full runtime testing, accounting reconciliation, security review, and regulatory validation. Preliminary report extracts are not official MRA/PKSF submissions or compliance certificates.
 
 ## Local setup (Windows / Docker Desktop)
 
