@@ -5,7 +5,7 @@ from .views import (
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
     JournalEntryViewSet, TellerCloseViewSet, BankStatementLineViewSet, FieldCollectionSheetViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
-    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationReportView,
+    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView, ApprovalQueueView, OperationalReportView, ReportCatalogView, PKSFDataReportView, PKSFFinancialReportView, MRADataReportView, BankReconciliationReportView, DesignationViewSet, InvestorViewSet, LoanPurposeViewSet, HolidayViewSet, ProcessConfigViewSet, ApprovalCeilingViewSet, ProductMappingViewSet, AccountMappingViewSet, ApplicationSettingViewSet, FamilyGraceRuleViewSet,
 )
 
 router = DefaultRouter()
@@ -22,6 +22,16 @@ router.register('journal-entries', JournalEntryViewSet, basename='journal-entry'
 router.register('teller-closes', TellerCloseViewSet, basename='teller-close')
 router.register('bank-statement-lines', BankStatementLineViewSet, basename='bank-statement-line')
 router.register('field-collection-sheets', FieldCollectionSheetViewSet, basename='field-collection-sheet')
+router.register('designations', DesignationViewSet, basename='designation')
+router.register('investors', InvestorViewSet, basename='investor')
+router.register('purposes', LoanPurposeViewSet, basename='loan-purpose')
+router.register('holidays', HolidayViewSet, basename='holiday')
+router.register('time-setup', ProcessConfigViewSet, basename='time-setup')
+router.register('approval-ceilings', ApprovalCeilingViewSet, basename='approval-ceiling')
+router.register('product-mappings', ProductMappingViewSet, basename='product-mapping')
+router.register('account-mappings', AccountMappingViewSet, basename='account-mapping')
+router.register('application-settings', ApplicationSettingViewSet, basename='application-setting')
+router.register('family-grace-rules', FamilyGraceRuleViewSet, basename='family-grace-rule')
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
     path('approvals/queue/', ApprovalQueueView.as_view(), name='approval-queue'),
