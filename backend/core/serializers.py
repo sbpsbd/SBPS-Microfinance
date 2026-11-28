@@ -924,3 +924,34 @@ class LoanRescheduleRequestSerializer(serializers.ModelSerializer):
         model = LoanRescheduleRequest
         fields = ['id','loan','loan_account_no','reference','reason','effective_on','previous_schedule','proposed_schedule','status','requested_by','requested_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason']
         read_only_fields = fields
+
+
+from .models import CollectionTarget
+
+
+class CollectionTargetSerializer(serializers.ModelSerializer):
+    officer_name = serializers.CharField(source='officer.get_full_name', read_only=True)
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    class Meta:
+        model = CollectionTarget
+        fields = ['id','branch','branch_name','officer','officer_name','period_start','period_end','loan_collection_target','savings_collection_target','member_visit_target','notes','created_by','created_at','updated_at']
+        read_only_fields = ['created_by','created_at','updated_at','branch_name','officer_name']
+    def validate(self, attrs):
+        branch = attrs.get('branch', getattr(self.instance,'branch',None))
+        officer = attrs.get('officer', getattr(self.instance,'officer',None))
+        start = attrs.get('period_start', getattr(self.instance,'period_start',None))
+        end = attrs.get('period_end', getattr(self.instance,'period_end',None))
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and branch and branch.pk != allowed):
+            raise serializers.ValidationError({'branch':'You cannot assign targets outside your branch.'})
+        if start and end and end < start:
+            raise serializers.ValidationError({'period_end':'Period end must be on/after period start.'})
+        if officer:
+            profile = getattr(officer,'staffprofile',None)
+            if not profile or not profile.is_active or profile.employment_status != 'active':
+                raise serializers.ValidationError({'officer':'Select an active SBPS staff member.'})
+            if branch and profile.branch_id not in (None, branch.pk):
+                raise serializers.ValidationError({'officer':'Officer must belong to the target branch.'})
+            if profile.branch_id is None and profile.role not in ('admin','manager'):
+                raise serializers.ValidationError({'officer':'Organization-wide staff cannot be assigned as a branch field officer.'})
+        return attrs
