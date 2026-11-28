@@ -10,7 +10,7 @@ if not DEBUG:
         raise RuntimeError('Production requires a unique DJANGO_SECRET_KEY of at least 50 characters.')
     if not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS:
         raise RuntimeError('Production requires explicit DJANGO_ALLOWED_HOSTS; wildcards are forbidden.')
-    if os.getenv('POSTGRES_PASSWORD', 'change-me').lower() in {'change-me', 'password', 'replace-this-local-password'}:
+    if os.getenv('POSTGRES_PASSWORD', 'change-me').lower() in {'change-me', 'password'} or os.getenv('POSTGRES_PASSWORD', '').lower().startswith('replace-'):
         raise RuntimeError('Production requires a strong POSTGRES_PASSWORD.')
 INSTALLED_APPS = [
     'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
@@ -45,6 +45,11 @@ SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', '0') == '1'
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_AGE = int(os.getenv('SESSION_COOKIE_AGE', '28800'))
+SESSION_SAVE_EVERY_REQUEST = True
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = 'same-origin'
 X_FRAME_OPTIONS = 'DENY'

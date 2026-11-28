@@ -68,7 +68,7 @@ class SBPSPermission(BasePermission):
         if user.is_superuser:
             return True
         profile = getattr(user, 'staffprofile', None)
-        if not profile or not profile.is_active:
+        if not profile or not profile.is_active or profile.employment_status != 'active':
             return False
         role = profile.role
         action = getattr(view, 'action', None)
@@ -84,7 +84,8 @@ class SBPSPermission(BasePermission):
         elif action in ('create', 'update', 'partial_update', 'destroy'):
             required = 'update' if action in ('update', 'partial_update') else action
         else:
-            required = 'read'
+            # Fail closed: an unclassified custom write action must never inherit read access.
+            required = 'deny'
 
         if resource == 'ChartOfAccount' and profile.branch_id is not None:
             return False  # The chart of accounts is shared; branch staff do not administer it.
@@ -104,7 +105,7 @@ def staff_branch(user):
     if user.is_superuser:
         return None
     profile = getattr(user, 'staffprofile', None)
-    if not profile or not profile.is_active:
+    if not profile or not profile.is_active or profile.employment_status != 'active':
         return False
     # Only trusted administrators/managers may operate organization-wide.
     if profile.branch_id is None and profile.role not in ('admin', 'manager'):

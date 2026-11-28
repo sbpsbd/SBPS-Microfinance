@@ -32,3 +32,22 @@ Before production use, the release still needs:
 See [Independent Offline Branch Deployment](../docs/OFFLINE-LOCAL-DEPLOYMENT.md) and [Roadmap](../docs/ROADMAP.md).
 
 **Release limitation:** current Compose files are not a ready-to-install offline production package. Do not enter real member records or live transactions until all release gates pass.
+
+## Offline HTTPS bundle (pilot candidate)
+
+On a connected staging PC with Docker Desktop/WSL2 and OpenSSL installed:
+
+1. Create a unique branch hostname and fixed LAN IP; do not reuse another branch's CA, key, database, or secrets.
+2. Generate the branch certificate: `powershell -ExecutionPolicy Bypass -File .\deployment\create-local-tls.ps1 -Hostname branch01.sbps.local -LanIp 192.168.50.10`.
+3. Copy only `certs\ca-public\ca.crt` to authorized client devices and install it as a trusted root. Keep `certs\ca-private\ca.key` offline under administrator custody. Keep `certs\server\tls.key` private on the branch server.
+4. Copy `.env.example` to `.env`; set a unique 50+ character `DJANGO_SECRET_KEY`, strong unique DB password, exact host/origin, `LAN_BIND_IP`, and `SBPS_RELEASE`.
+5. Build and export images: `powershell -ExecutionPolicy Bypass -File .\deployment\export-offline-bundle.ps1 -Release pilot-candidate`.
+6. Transfer the ZIP to the branch server using approved removable media. Extract it, create its `.env`, and place the branch's server cert/key in `certs\server`.
+7. Load and start the release: `powershell -ExecutionPolicy Bypass -File .\deployment\install-offline-bundle.ps1 -Release pilot-candidate`.
+8. Create the first admin, then create individual staff users and active StaffProfile records. Do not share accounts.
+9. Install the CA certificate on each authorized PC/device, map the hostname to the server LAN IP using internal DNS or managed hosts entries, then browse to `https://branch01.sbps.local`.
+10. Run the branch provisioning and finance acceptance checklists. Keep synthetic data until SBPS management authorizes a pilot.
+
+The runtime Docker network is marked internal and PostgreSQL/API ports are not published to the LAN; only the HTTPS/HTTP reverse proxy is bound to the configured LAN interface. The build/export step requires internet on the staging PC to fetch base images and npm/Python dependencies. The branch installation and normal runtime use the transferred images and do not require WAN access.
+
+This is an installation candidate, not proof of an offline acceptance test. Validate the actual Windows host, Docker engine, certificate trust on target browsers, reboot behavior, backup/restore, and LAN isolation at the pilot site.

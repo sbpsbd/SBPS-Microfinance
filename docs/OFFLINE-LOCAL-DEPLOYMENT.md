@@ -88,17 +88,17 @@ Initial recommended future design: **one-way, append-only branch export packages
 
 ## 6. Installation and release bundle
 
-The current repository contains a development Compose setup and a production Compose file with PostgreSQL and Django API only. It is not yet a complete offline branch installer: the local web-serving/HTTPS reverse-proxy stack and complete offline bundle remain to be built.
+The repository now includes a production Compose topology with local web serving, a LAN-bound HTTPS reverse proxy, an internal-only container network, a separate image-only offline Compose file, branch TLS provisioning, and PowerShell image export/install scripts. These are implementation assets, not a verified installer: a real Windows branch-host build, TLS trust, WAN-disconnected test, and restore drill are still required.
 
 The release bundle must contain:
 1. Versioned backend and frontend images/assets, migrations, and release manifest.
-2. Local web server and HTTPS reverse proxy configuration.
+2. Local web server and HTTPS reverse proxy configuration (`web/Dockerfile`, `web/nginx.conf`, `deployment/nginx.conf`).
 3. Offline TLS certificate installation and renewal/replacement procedure.
 4. Per-branch configuration template; never reuse secrets or private keys between branches.
 5. Database initialization and first administrator provisioning.
 6. Health checks, service restart policy, startup ordering, logs and disk-space alerts.
 7. Install, upgrade, rollback, backup, restore and diagnostics scripts.
-8. All container images and dependencies for the target CPU/OS, with SHA-256 checksums and preferably signed release manifest.
+8. All container images and dependencies for the target CPU/OS, exported by `deployment/export-offline-bundle.ps1` with SHA-256 checksum; add a signed release manifest before production.
 9. Branch provisioning checklist and branch acceptance-test record.
 
 Build and verify the bundle on a connected staging machine, then transfer it to each branch using approved removable media. Installation and ordinary operation at the branch must not need internet access.

@@ -1445,3 +1445,88 @@ class HealthEndpointTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['status'], 'ok')
         self.assertEqual(response.data['database'], 'ok')
+
+
+from types import SimpleNamespace
+from rest_framework.test import APIRequestFactory
+from .permissions import SBPSPermission, staff_branch
+
+
+class StaffAccessHardeningTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(username='access-hardening-officer')
+        organization = Organization.objects.create(name='Access Test Org', short_name='ACCESS')
+        self.branch = Branch.objects.create(organization=organization, name='Access Branch', code='ACCESS')
+        self.profile = StaffProfile.objects.create(
+            user=self.user, branch=self.branch, role='field_officer',
+            employment_status='active', is_active=True,
+        )
+        self.factory = APIRequestFactory()
+        self.view = SimpleNamespace(action='list', queryset=Member.objects.all())
+
+    def test_resigned_staff_are_denied_even_if_is_active_flag_was_not_cleared(self):
+        self.profile.employment_status = 'resigned'
+        self.profile.save(update_fields=['employment_status'])
+        request = self.factory.get('/api/members/')
+        request.user = self.user
+
+        self.assertFalse(SBPSPermission().has_permission(request, self.view))
+        self.assertIs(staff_branch(self.user), False)
+
+    def test_inactive_employment_status_is_denied(self):
+        self.profile.employment_status = 'inactive'
+        self.profile.save(update_fields=['employment_status'])
+        request = self.factory.get('/api/members/')
+        request.user = self.user
+
+        self.assertFalse(SBPSPermission().has_permission(request, self.view))
+
+    def test_unknown_custom_write_action_is_denied_to_read_only_role(self):
+        request = self.factory.post('/api/members/unclassified-action/', {}, format='json')
+        request.user = self.user
+        view = SimpleNamespace(action='unclassified_action', queryset=Member.objects.all())
+
+        self.assertFalse(SBPSPermission().has_permission(request, view))
+
+    def test_active_staff_can_read_assigned_branch_resources(self):
+        request = self.factory.get('/api/members/')
+        request.user = self.user
+
+        self.assertTrue(SBPSPermission().has_permission(request, self.view))
+        self.assertEqual(staff_branch(self.user), self.branch.pk)
+
+
+from .views import LoanProvisioningView, LoanInsuranceView, report_branch_id
+
+
+class SpecializedFinancialViewAccessTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(username='special-finance-access-officer')
+        organization = Organization.objects.create(name='Special Finance Test', short_name='SPECIAL')
+        branch = Branch.objects.create(organization=organization, name='Special Branch', code='SPECIAL')
+        self.profile = StaffProfile.objects.create(
+            user=self.user, branch=branch, role='accountant',
+            employment_status='active', is_active=True,
+        )
+
+    def test_provisioning_view_rejects_resigned_staff(self):
+        self.profile.employment_status = 'resigned'
+        self.profile.save(update_fields=['employment_status'])
+        self.assertIsNone(LoanProvisioningView()._role(self.user))
+        self.assertIs(LoanProvisioningView()._branch(self.user), False)
+
+    def test_insurance_view_rejects_resigned_staff(self):
+        self.profile.employment_status = 'resigned'
+        self.profile.save(update_fields=['employment_status'])
+        self.assertIsNone(LoanInsuranceView()._role(self.user))
+        self.assertIs(LoanInsuranceView()._branch(self.user), False)
+
+    def test_report_branch_helper_rejects_resigned_staff(self):
+        from rest_framework.exceptions import ValidationError
+        self.profile.employment_status = 'resigned'
+        self.profile.save(update_fields=['employment_status'])
+        request = SimpleNamespace(user=self.user, query_params={})
+        with self.assertRaises(ValidationError):
+            report_branch_id(request)
