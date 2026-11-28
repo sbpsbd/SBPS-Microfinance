@@ -1014,7 +1014,7 @@ class SourceTransactionReversalTests(LoanAdvanceWorkflowTests):
     def setUp(self):
         super().setUp()
         self.reviewer = get_user_model().objects.create_user(username='transaction-reversal-reviewer')
-        StaffProfile.objects.create(user=self.reviewer, role='accountant', branch=None)
+        StaffProfile.objects.create(user=self.reviewer, role='accountant', branch=self.branch)
 
     def test_repayment_reversal_restores_installment_and_reverses_gl(self):
         today = timezone.localdate()
