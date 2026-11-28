@@ -8,12 +8,15 @@ This is an active development project, not a production-ready financial system. 
 
 ## Architecture
 
-- Backend: Django + Django REST Framework
-- Database: PostgreSQL
-- Web: React / Vite bilingual dashboard with API-backed registers and preliminary workflows
-- Android: React Native / Expo starter (not yet connected to the API)
-- Local development: Docker Compose
-- Languages: Bangla and English foundations
+- Deployment target: separate, independent offline local server at each SBPS branch (head office may run its own instance).
+- Each branch has its own Django API, PostgreSQL database, local web application, branch identity, TLS certificate, users, documents and encrypted backups.
+- Branch PCs connect over the branch LAN; Android will connect over the same branch Wi-Fi after API integration.
+- Normal branch operations must not require public internet, cloud hosting, another branch or a central database.
+- No automatic inter-branch synchronization or central live dashboard is included in v1. Future consolidation will use a separately approved, audited export/import design.
+- Backend: Django + Django REST Framework; database: PostgreSQL; web: React / Vite; Android: React Native / Expo starter (not yet connected to API).
+- Local development: Docker Compose; languages: Bangla and English foundations.
+
+See [Independent Offline Branch Deployment](docs/OFFLINE-LOCAL-DEPLOYMENT.md) and the [branch provisioning checklist](docs/BRANCH-PROVISIONING-CHECKLIST.md).
 
 ## Backend modules currently in development
 
