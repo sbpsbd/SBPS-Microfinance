@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Organization, Branch, StaffProfile, AuditEvent, Samity, Member, BankStatementLine, WorkingAreaLog
+from .models import Organization, Branch, StaffProfile, AuditEvent, Samity, Member, BankStatementLine, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook
 
 @admin.register(Organization)
 class OrganizationAdmin(admin.ModelAdmin):
@@ -18,9 +18,10 @@ class SamityAdmin(admin.ModelAdmin):
 
 @admin.register(Member)
 class MemberAdmin(admin.ModelAdmin):
-    list_display = ('member_no', 'full_name', 'branch', 'samity', 'phone', 'status')
-    list_filter = ('branch', 'status', 'gender')
-    search_fields = ('member_no', 'full_name', 'phone')
+    list_display = ('member_no', 'full_name', 'branch', 'samity', 'category', 'phone', 'status', 'approval_status')
+    list_filter = ('branch', 'status', 'gender', 'category', 'approval_status')
+    search_fields = ('member_no', 'full_name', 'phone', 'national_id')
+    readonly_fields = ('created_by', 'approved_by', 'approved_at', 'created_at')
 
 
 
@@ -234,3 +235,41 @@ class WorkingAreaLogAdmin(admin.ModelAdmin):
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
+
+
+@admin.register(MemberGroup)
+class MemberGroupAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'branch', 'samity', 'is_active')
+    list_filter = ('branch', 'is_active')
+    search_fields = ('code', 'name')
+
+
+@admin.register(MemberCategory)
+class MemberCategoryAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'is_active')
+    list_filter = ('is_active',)
+    search_fields = ('code', 'name')
+
+
+@admin.register(MemberDetail)
+class MemberDetailAdmin(admin.ModelAdmin):
+    list_display = ('member', 'marital_status', 'village', 'upazila', 'kyc_verified')
+    list_filter = ('kyc_verified', 'marital_status')
+    search_fields = ('member__member_no', 'member__full_name', 'village', 'upazila')
+    readonly_fields = ('kyc_verified_by', 'kyc_verified_at', 'updated_at')
+
+
+@admin.register(MemberPassbookStock)
+class MemberPassbookStockAdmin(admin.ModelAdmin):
+    list_display = ('stock_reference', 'branch', 'serial_start', 'serial_end', 'received_quantity', 'issued_quantity', 'available_quantity', 'received_on')
+    list_filter = ('branch', 'received_on')
+    search_fields = ('stock_reference',)
+    readonly_fields = ('created_by', 'created_at')
+
+
+@admin.register(MemberPassbook)
+class MemberPassbookAdmin(admin.ModelAdmin):
+    list_display = ('member', 'stock', 'serial_no', 'issued_on', 'issued_by', 'status')
+    list_filter = ('status', 'issued_on')
+    search_fields = ('member__member_no', 'member__full_name', 'stock__stock_reference')
+    readonly_fields = ('issued_by', 'created_at')
