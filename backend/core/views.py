@@ -13,8 +13,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer
+from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsTransaction
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -23,6 +23,17 @@ def add_months(day, months):
     year = day.year + month_index // 12
     month = month_index % 12 + 1
     return day.replace(year=year, month=month, day=min(day.day, monthrange(year, month)[1]))
+
+
+def ensure_collection_sheet_open(user, samity, business_date):
+    if samity is None:
+        return
+    Samity.objects.select_for_update().get(pk=samity.pk)
+    if FieldCollectionSheet.objects.filter(
+        field_officer=user, samity=samity, business_date=business_date,
+        status__in=['submitted', 'verified'],
+    ).exists():
+        raise ValidationError('This samity collection sheet has already been submitted. New cash collections for this date are locked.')
 
 def make_schedule(loan, product, periods, start_date):
     principal = loan.principal_amount
@@ -177,6 +188,8 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
         outstanding = sum((item.outstanding for item in installments), Decimal('0.00'))
         if data['amount'] > outstanding:
             raise ValidationError({'amount':f"Payment exceeds outstanding balance {money(outstanding)}."})
+        if data['payment_channel'] == 'cash':
+            ensure_collection_sheet_open(request.user, loan.application.member.samity, data['received_on'])
         repayment = Repayment.objects.create(loan=loan, received_by=request.user, **data)
         remaining = data['amount']
         for item in installments:
@@ -253,6 +266,8 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
                 raise ValidationError({'amount':f'Insufficient savings balance. Available: {account.balance}.'})
             if account.balance - data['amount'] < account.product.minimum_balance:
                 raise ValidationError({'amount':f'Withdrawal would breach the minimum balance of {account.product.minimum_balance}.'})
+        if data['transaction_type'] == 'deposit' and data['channel'] == 'cash':
+            ensure_collection_sheet_open(request.user, account.member.samity, data['transaction_date'])
         txn = SavingsTransaction.objects.create(account=account, received_by=request.user, **data)
         channel_account = {'cash':'cash_account', 'bank':'bank_account', 'bkash':'mobile_money_account', 'nagad':'mobile_money_account', 'other':'mobile_money_account'}[txn.channel]
         if txn.transaction_type == 'deposit':
@@ -531,6 +546,103 @@ class TellerCloseViewSet(viewsets.ModelViewSet):
             'variance': str(counted - expected),
         })
         return Response(self.get_serializer(close).data, status=status.HTTP_201_CREATED)
+
+
+class FieldCollectionSheetViewSet(viewsets.ModelViewSet):
+    queryset = FieldCollectionSheet.objects.select_related('branch', 'samity', 'field_officer', 'verified_by').order_by('-business_date', '-created_at')
+    serializer_class = FieldCollectionSheetSerializer
+    permission_classes = [SBPSPermission]
+    filterset_fields = ['branch', 'samity', 'business_date', 'status', 'field_officer']
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        profile = getattr(user, 'staffprofile', None)
+        if not user.is_superuser and profile and profile.role == 'field_officer':
+            qs = qs.filter(field_officer=user)
+        return scope_queryset(qs, user, relation='branch')
+
+    def perform_create(self, serializer):
+        samity = serializer.validated_data['samity']
+        business_date = serializer.validated_data['business_date']
+        if business_date > timezone.localdate():
+            raise ValidationError({'business_date': 'A collection sheet cannot be created for a future date.'})
+        if not samity.is_active:
+            raise ValidationError({'samity': 'Inactive samities cannot receive collections.'})
+        serializer.save(branch=samity.branch, field_officer=self.request.user)
+
+    def perform_update(self, serializer):
+        if self.get_object().status != 'draft':
+            raise ValidationError('Only draft collection sheets can be edited.')
+        samity = serializer.validated_data.get('samity', self.get_object().samity)
+        business_date = serializer.validated_data.get('business_date', self.get_object().business_date)
+        if business_date > timezone.localdate():
+            raise ValidationError({'business_date': 'A collection sheet cannot be created for a future date.'})
+        serializer.save(branch=samity.branch)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def submit(self, request, pk=None):
+        sheet = FieldCollectionSheet.objects.select_for_update().select_related('samity', 'branch').get(pk=self.get_object().pk)
+        if sheet.status != 'draft':
+            raise ValidationError('Only draft collection sheets can be submitted.')
+        if sheet.field_officer_id != request.user.id and not request.user.is_superuser:
+            raise ValidationError('Only the assigned field officer can submit this sheet.')
+        data_serializer = FieldCollectionSubmitSerializer(data=request.data)
+        data_serializer.is_valid(raise_exception=True)
+        Samity.objects.select_for_update().get(pk=sheet.samity_id)
+        if sheet.business_date > timezone.localdate():
+            raise ValidationError('A collection sheet cannot be submitted for a future date.')
+        repayment_total = Repayment.objects.filter(
+            received_by=sheet.field_officer, received_on=sheet.business_date,
+            payment_channel='cash', loan__application__member__samity=sheet.samity,
+        ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+        savings_total = SavingsTransaction.objects.filter(
+            received_by=sheet.field_officer, transaction_date=sheet.business_date,
+            transaction_type='deposit', channel='cash', account__member__samity=sheet.samity,
+        ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+        total = repayment_total + savings_total
+        if total <= 0:
+            raise ValidationError('No cash loan repayments or savings deposits were found for this officer, samity and date.')
+        sheet.cash_repayment_total = repayment_total
+        sheet.cash_savings_deposit_total = savings_total
+        sheet.total_cash_collected = total
+        sheet.cash_handed_over = data_serializer.validated_data['cash_handed_over']
+        sheet.notes = data_serializer.validated_data.get('notes', sheet.notes)
+        sheet.status = 'submitted'
+        sheet.submitted_at = timezone.now()
+        sheet.save(update_fields=['cash_repayment_total', 'cash_savings_deposit_total', 'total_cash_collected', 'cash_handed_over', 'notes', 'status', 'submitted_at'])
+        record_audit(request.user, 'field_collection_sheet.submitted', sheet, {
+            'samity_id': sheet.samity_id, 'business_date': str(sheet.business_date),
+            'total_cash_collected': str(total), 'cash_handed_over': str(sheet.cash_handed_over),
+        })
+        return Response(self.get_serializer(sheet).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def verify(self, request, pk=None):
+        sheet = FieldCollectionSheet.objects.select_for_update().get(pk=self.get_object().pk)
+        if sheet.status != 'submitted':
+            raise ValidationError('Only submitted collection sheets can be verified.')
+        if sheet.field_officer_id == request.user.id:
+            raise ValidationError('Maker-checker rule: the field officer cannot verify their own handover.')
+        data_serializer = FieldCollectionVerifySerializer(data=request.data)
+        data_serializer.is_valid(raise_exception=True)
+        sheet.cash_received = data_serializer.validated_data['cash_received']
+        sheet.handover_variance = sheet.cash_received - sheet.cash_handed_over
+        extra_notes = data_serializer.validated_data.get('notes', '')
+        if extra_notes:
+            sheet.notes = (sheet.notes + '\nCashier: ' + extra_notes).strip()
+        sheet.status = 'verified'
+        sheet.verified_by = request.user
+        sheet.verified_at = timezone.now()
+        sheet.save(update_fields=['cash_received', 'handover_variance', 'notes', 'status', 'verified_by', 'verified_at'])
+        record_audit(request.user, 'field_collection_sheet.verified', sheet, {
+            'cash_handed_over': str(sheet.cash_handed_over), 'cash_received': str(sheet.cash_received),
+            'handover_variance': str(sheet.handover_variance),
+        })
+        return Response(self.get_serializer(sheet).data)
 
 
 class ApprovalQueueView(APIView):
