@@ -290,3 +290,13 @@ class FieldCollectionHandoverSerializer(serializers.Serializer):
     cash_handed_over = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     cash_received = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+
+class FieldCollectionSubmitSerializer(serializers.Serializer):
+    cash_handed_over = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+
+class FieldCollectionVerifySerializer(serializers.Serializer):
+    cash_received = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
