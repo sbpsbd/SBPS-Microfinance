@@ -486,7 +486,7 @@ class LoanRebateViewSet(viewsets.ReadOnlyModelViewSet):
         rebate.save(update_fields=['status','approved_by','approved_at'])
         if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
             loan.status='closed'; loan.save(update_fields=['status'])
-        record_audit(request.user, 'loan.rebate_approved', rebate, {'amount':str(rebate.amount),'allocations':list(rebate.allocations.values('installment_id','amount'))})
+        record_audit(request.user, 'loan.rebate_approved', rebate, {'amount':str(rebate.amount),'allocations':[{'installment_id':row.installment_id,'amount':str(row.amount)} for row in rebate.allocations.all()]})
         return Response(self.get_serializer(rebate).data)
 
     @action(detail=True, methods=['post'])
@@ -561,7 +561,7 @@ class LoanWriteOffViewSet(viewsets.ReadOnlyModelViewSet):
         writeoff.save(update_fields=['status','approved_by','approved_at','journal_entry'])
         if not Installment.objects.filter(loan=loan).exclude(status='paid').exists():
             loan.status='closed'; loan.save(update_fields=['status'])
-        record_audit(request.user,'loan.writeoff_approved',writeoff,{'principal_amount':str(writeoff.principal_amount),'journal_entry':journal.voucher_no,'allocations':list(writeoff.allocations.values('installment_id','principal_amount'))})
+        record_audit(request.user,'loan.writeoff_approved',writeoff,{'principal_amount':str(writeoff.principal_amount),'journal_entry':journal.voucher_no,'allocations':[{'installment_id':row.installment_id,'principal_amount':str(row.principal_amount)} for row in writeoff.allocations.all()]})
         return Response(self.get_serializer(writeoff).data)
 
     @action(detail=True, methods=['post'])
