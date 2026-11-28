@@ -120,7 +120,7 @@ class AuditEventAdmin(admin.ModelAdmin):
 
 @admin.register(AccountingSettings)
 class AccountingSettingsAdmin(admin.ModelAdmin):
-    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account')}),)
+    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account','loan_advance_liability_account')}),)
     def has_add_permission(self, request): return not AccountingSettings.objects.exists()
     def has_delete_permission(self, request, obj=None): return False
 
@@ -309,6 +309,24 @@ class MemberOpeningBalanceBatchAdmin(admin.ModelAdmin):
     search_fields = ('reference', 'branch__code', 'branch__name')
     readonly_fields = ('status', 'created_by', 'submitted_by', 'submitted_at', 'posted_by', 'posted_at', 'reconciled_by', 'reconciled_at', 'reconciliation', 'created_at')
     inlines = [MemberOpeningBalanceLineInline]
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
+
+from .models import LoanAdvanceReceipt, LoanAdvanceAdjustment
+
+class LoanAdvanceAdjustmentInline(admin.TabularInline):
+    model = LoanAdvanceAdjustment
+    extra = 0
+    can_delete = False
+    readonly_fields = ('installment','amount','principal_amount','interest_amount','adjusted_on','created_by','created_at')
+
+@admin.register(LoanAdvanceReceipt)
+class LoanAdvanceReceiptAdmin(admin.ModelAdmin):
+    list_display = ('receipt_no','loan','amount','received_on','payment_channel','received_by')
+    search_fields = ('receipt_no','loan__account_no','loan__application__member__member_no')
+    readonly_fields = ('loan','receipt_no','amount','received_on','payment_channel','reference','received_by','created_at')
+    inlines = [LoanAdvanceAdjustmentInline]
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
     def has_delete_permission(self, request, obj=None): return False
