@@ -1,102 +1,146 @@
-# SBPS Microfinance — Offline Local Deployment Target
+# SBPS Microfinance — Independent Offline Branch Deployment
 
-## Decision
+## Approved deployment decision
 
-The first SBPS release is **offline-first and locally hosted**. It must not require a public cloud account, internet access, or a remote database for normal office operations.
+The first release will use **one independent local server and database at each SBPS branch**. Head office is also deployed as its own independent instance if it uses the application. Every branch can continue routine work without public internet access and without another branch or head-office server being online.
 
-Recommended topology: one dedicated office server on the SBPS local area network (LAN), with PostgreSQL and the Django API stored and operated locally. Office PCs use a browser over Ethernet/Wi-Fi. Android devices may use the same local API over office Wi-Fi after the Android client is implemented.
+There is **no shared live database, automatic replication, or automatic cross-branch synchronization in v1**. Branches must not copy PostgreSQL data directories or merge independently accepted financial transactions.
 
-This is a local-network system, not a promise that multiple devices can share data without any network. The LAN, server, and power must be available. If SBPS instead requires one standalone computer with no LAN, that is a different deployment profile and must be designed separately.
+## 1. Logical architecture
 
-## Data location and ownership
+Each branch is a self-contained installation:
 
-- PostgreSQL data stays on the office server's local storage.
-- Uploaded documents and generated reports stay on approved local storage.
-- Backups are written to a separate local backup disk and rotated encrypted removable media kept securely off the server.
-- Do not store the only copy of the database on the same disk as the running database.
-- Do not use a synced consumer folder as the live PostgreSQL data directory.
-- No automatic cloud replication or public internet dependency is part of v1.
-- Remote access, cloud sync, and cross-office replication are out of scope until separately designed, threat-modelled, and approved.
+```text
+Branch server (one installation per branch)
+  ├── Local HTTPS reverse proxy + web application
+  ├── Django REST API
+  ├── PostgreSQL database (this branch only)
+  ├── Local document/report storage
+  ├── Health checks and audit logs
+  └── Backup/restore service
+          |
+          +-- Office PCs (browser over Ethernet/Wi-Fi)
+          +-- Android devices (branch Wi-Fi, when client is implemented)
+          +-- Encrypted local backup disk / rotated removable media
 
-## Network behavior
+No runtime dependency on WAN, cloud database, another branch, or head office.
+```
 
-- Normal login, member management, loan processing, collections, savings, accounting, and reporting must work when the WAN/internet cable is disconnected.
-- Workstations connect to the server using a fixed LAN address or internal DNS name.
-- The database port (5432) must not be exposed to workstation networks; only the application server may connect to PostgreSQL.
-- The application/API must not be exposed directly to the public internet.
+Use the same signed/versioned application release at every site, with a separate environment file, database, TLS identity, administrator provisioning, and backup destination for each branch.
+
+## 2. Branch identity and data boundaries
+
+Every installation must be provisioned with an immutable branch identity:
+- Stable branch code, e.g. an SBPS-assigned code (do not invent production codes).
+- Human-readable branch name and timezone (Asia/Dhaka).
+- Unique installation ID and release version.
+- Separate PostgreSQL database and database credentials.
+- Separate TLS certificate/private key and server hostname.
+- Branch-scoped users, roles, permissions, cash/bank accounts, and audit trail.
+
+The branch identity must be attached to every operational record and financial transaction. Use globally unique record identifiers (UUIDs) where practical; human-facing receipt/voucher numbers may follow approved branch-specific numbering rules. Enforce uniqueness at the correct scope (for example branch + financial year + document type + serial), and enforce idempotency for retried mobile/API submissions.
+
+The application must fail closed if branch identity is missing or inconsistent. Users must not be able to change the active branch by editing a request, URL, or client-side setting. Branch authorization must be enforced server-side for every list, detail, create, update, approval, report, export, and file access operation.
+
+A branch database must not be configured to accept writes for another branch. Head-office staff access to a branch's records is not available in v1 unless that staff member is explicitly provisioned at that branch; central consolidated visibility is a later controlled exchange feature.
+
+## 3. Network and offline behavior
+
+- Normal login, member/samity management, loan processing, collections, savings, accounting and reporting must work with the WAN disconnected.
+- PCs and supported Android devices connect only to their own branch server using its fixed LAN address or internal DNS name.
+- Keep PostgreSQL private to the application network; do not expose port 5432 to staff devices or the internet.
+- Do not expose the application directly to the public internet.
 - Use a local HTTPS reverse proxy and an internal certificate authority or managed internal certificate. Install the trusted CA certificate on authorized PCs and Android devices.
-- Firewall rules should allow the application port only from the trusted office LAN/VLAN.
-- Do not disable CSRF, authentication, secure cookies, or other security controls just because the system is offline.
+- Firewall application access to the trusted branch LAN/VLAN.
+- Do not disable authentication, CSRF, secure cookies, authorization, or audit controls because the system is offline.
+- Do not use public CDNs, remote fonts, analytics, external authentication, or online licence checks for required workflows.
 
-## Server requirements to finalize
+An internet outage must not stop a healthy branch LAN. A branch server, LAN, or power failure can still interrupt that branch; provide UPS protection and a tested recovery process.
 
-SBPS must select and approve:
-- Dedicated server/PC model, CPU, RAM, SSD capacity and expansion.
-- Supported server operating system and Docker/runtime version.
-- Static LAN IP address and internal DNS name.
-- UPS capacity and safe shutdown behavior.
-- Server physical security, restricted administrator access and ventilation.
-- Separate backup disk and encrypted removable backup media.
-- Recovery replacement hardware or a documented rebuild procedure.
+## 4. Local data, documents, and backups
 
-Do not use an ordinary staff workstation as the production server if it is regularly shut down, used for unrelated work, or accessible to unauthorized users.
+- PostgreSQL data remains on that branch server's local storage.
+- Uploaded documents and generated reports remain on approved branch-local storage.
+- Backups are stored separately from the live database, encrypted, checksummed, retained by generation, and rotated to disconnected removable media.
+- Never keep the only backup on the server or same physical disk as the live database.
+- Do not use consumer cloud-sync folders as a live PostgreSQL data directory.
+- No automatic cloud backup or cross-branch replication is included in v1.
+- Define retention, encryption key custody, physical storage, and access responsibilities with SBPS management.
 
-## Application packaging required before offline installation
+Run scheduled backups at least daily; choose more frequent backups according to transaction volume and the approved recovery point objective (RPO). Define recovery time objective (RTO). A backup is not accepted until a restore has been demonstrated on a separate database/server. Include database, required uploaded files, configuration metadata (excluding plaintext secrets), and a release/version manifest in the recovery procedure.
 
-The current repository has a development Compose setup and a production Compose file. The production Compose file currently defines PostgreSQL and the Django API only; it does not yet provide the complete local HTTPS reverse proxy and web-client serving stack.
+## 5. Future inter-branch exchange (not v1)
 
-Before a production offline installation, the release bundle must include:
-1. Versioned backend image and migrations.
-2. Built web frontend assets and a local web-serving/reverse-proxy service.
-3. Local TLS certificate deployment instructions.
-4. Production environment template with strong generated secrets.
-5. Database initialization and administrator provisioning procedure.
-6. Health checks, startup ordering, restart policy and local logs.
-7. Versioned installation, upgrade, rollback and recovery scripts.
-8. All required container images and packages pre-downloaded for the target architecture.
+Because each branch operates independently, head-office consolidated reporting requires a separate, controlled data-exchange design. Do not imply that consolidated figures are live or automatically current.
 
-An internet-connected staging computer may download and verify the release bundle. Transfer it to the office server using approved removable media, verify checksums/signatures, and install without requiring internet access at the office. Never transfer a live database by copying its data directory while PostgreSQL is running; use a proper database backup/restore.
+Before building exchange, SBPS must approve:
+1. Which branch data may be exported and who may receive it.
+2. A central reporting data model and source-branch provenance.
+3. Stable global IDs, branch IDs, event/transaction IDs and schema versions.
+4. Signed/encrypted export packages, checksums, export windows and import receipts.
+5. Idempotent import, duplicate detection, validation and quarantine.
+6. Conflict policy: financial records are not silently overwritten or merged.
+7. Reconciliation totals for loans, savings, cash, bank, GL and transaction counts.
+8. Correction/reversal workflows and complete exchange audit history.
+9. Whether exchange is one-way reporting only or eventually permits controlled master-data distribution.
 
-## Backup and recovery policy
+Initial recommended future design: **one-way, append-only branch export packages into a central reporting store**, with branch-originated records retained as authoritative. Do not implement bidirectional transaction synchronization until a separate conflict and accounting design is approved. Exports can be transferred on encrypted removable media when no inter-branch network is available.
 
-- Run scheduled PostgreSQL logical backups at least daily; choose more frequent backups if the transaction volume requires it.
-- Encrypt backup files and removable media.
-- Keep multiple generations and at least one disconnected/off-server copy.
-- Record backup time, file size, checksum, and success/failure.
-- Test restoration to a separate database/server before go-live and periodically afterward.
-- Define acceptable recovery point (RPO) and recovery time (RTO) with SBPS management.
-- A backup job is not accepted until a restore has been successfully demonstrated.
-- UPS protects against short power interruptions; it is not a backup.
+## 6. Installation and release bundle
 
-## Offline acceptance tests
+The current repository contains a development Compose setup and a production Compose file with PostgreSQL and Django API only. It is not yet a complete offline branch installer: the local web-serving/HTTPS reverse-proxy stack and complete offline bundle remain to be built.
 
-Before pilot approval, disconnect the WAN/internet connection while keeping the office LAN and server running. Verify:
-- Staff can sign in and authorized users can access only their assigned branch.
-- Member, samity, loan, savings, collection, advance adjustment, rebate, write-off, reversal and accounting workflows work.
+The release bundle must contain:
+1. Versioned backend and frontend images/assets, migrations, and release manifest.
+2. Local web server and HTTPS reverse proxy configuration.
+3. Offline TLS certificate installation and renewal/replacement procedure.
+4. Per-branch configuration template; never reuse secrets or private keys between branches.
+5. Database initialization and first administrator provisioning.
+6. Health checks, service restart policy, startup ordering, logs and disk-space alerts.
+7. Install, upgrade, rollback, backup, restore and diagnostics scripts.
+8. All container images and dependencies for the target CPU/OS, with SHA-256 checksums and preferably signed release manifest.
+9. Branch provisioning checklist and branch acceptance-test record.
+
+Build and verify the bundle on a connected staging machine, then transfer it to each branch using approved removable media. Installation and ordinary operation at the branch must not need internet access.
+
+## 7. Server and site requirements
+
+Finalize per branch:
+- Dedicated server hardware, supported OS/runtime, SSD capacity and expansion.
+- Fixed LAN IP, internal DNS name, router/firewall and Wi-Fi coverage.
+- UPS sizing, safe shutdown and power restoration behavior.
+- Physical access controls, administrator access, ventilation and secure cabinet.
+- Separate backup disk and encrypted removable media.
+- Replacement hardware or documented rebuild/recovery plan.
+- Named branch custodian and head-office release/backup oversight roles.
+
+Do not use an ordinary staff workstation as a production server if it is regularly shut down, shared for unrelated work, or accessible to unauthorized users.
+
+## 8. Offline acceptance tests
+
+At every branch, disconnect WAN while keeping the local server and LAN running. Verify:
+- Authorized branch users can sign in and cannot access another branch's records.
+- Member, samity, loan, savings, collection, advance adjustment, rebate, write-off, reversal, accounting and reporting workflows work as implemented.
 - Receipts, statements and reports render and print locally.
-- Bangla fonts and language resources load without external CDNs.
-- No required script, font, image, API, authentication service, licence check or analytics call depends on a public internet host.
-- Restarting the server does not lose committed transactions.
-- A client disconnect/reconnect does not duplicate a financial transaction.
+- Bangla fonts and all required assets load locally.
+- No required request reaches a public internet host.
+- Rebooting server does not lose committed transactions.
+- Client timeout/retry does not duplicate a receipt, payment, approval or journal.
+- Two users submitting concurrent transactions preserve balances and balanced journals.
 - Backup and restore work without cloud services.
-- Date/time is correct and the server uses Asia/Dhaka time.
+- Asia/Dhaka dates and financial-year boundaries are correct.
+- A branch server outage does not affect another branch's installation.
 
-## Release gates
+## 9. Release gates
 
-Do not enter live member data until all of the following are signed off:
-- Financial workflow and general-ledger reconciliation by the SBPS accountant.
-- Role, branch isolation, maker-checker and audit controls.
-- Offline LAN acceptance test.
-- Security review and local HTTPS verification.
-- Successful encrypted backup and restore drill.
-- Pilot user acceptance and management approval.
+Do not enter real member data or process live financial transactions until every pilot branch has:
+- Accountant-approved loan/savings/GL reconciliation and balanced journal tests.
+- Verified server-side branch isolation and maker-checker/audit controls.
+- Offline LAN and concurrent-transaction acceptance tests.
+- Local HTTPS and security review.
+- Encrypted backup and successful restore drill.
+- User acceptance, training, support ownership and management sign-off.
 
-## Not included in offline v1
+## Out of scope for offline v1
 
-- Cloud hosting or cloud database.
-- Automatic synchronization between separate branch databases.
-- Public internet access or remote staff access.
-- Payment-provider integrations that require internet connectivity.
-- Android offline transaction queue and later synchronization.
-
-These can be evaluated later. Do not synchronize PostgreSQL data directories or allow multiple independent databases to accept transactions and then merge them. Multi-site synchronization requires explicit conflict handling, unique transaction IDs, idempotency, auditability and financial reconciliation.
+Cloud hosting/database, public remote access, automatic inter-branch sync, central live dashboards, Android offline queue with later synchronization, and internet-dependent payment-provider integrations. These require separately approved designs. The system remains a development project until the release gates are passed.
