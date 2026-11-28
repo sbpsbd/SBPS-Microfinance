@@ -119,6 +119,6 @@ class AuditEventAdmin(admin.ModelAdmin):
 
 @admin.register(AccountingSettings)
 class AccountingSettingsAdmin(admin.ModelAdmin):
-    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account')}),)
+    fieldsets = (('Operational ledger mapping', {'fields': ('cash_account','bank_account','mobile_money_account','other_receipts_account','loan_receivable_account','loan_interest_income_account','member_savings_liability_account')}),)
     def has_add_permission(self, request): return not AccountingSettings.objects.exists()
     def has_delete_permission(self, request, obj=None): return False
