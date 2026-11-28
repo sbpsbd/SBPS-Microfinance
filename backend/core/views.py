@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -1956,4 +1956,145 @@ class OpeningBalanceBatchViewSet(viewsets.ModelViewSet):
         batch.journal_entry = entry
         batch.save(update_fields=['status', 'posted_by', 'posted_at', 'journal_entry'])
         record_audit(request.user, 'opening_balance.posted', batch, {'voucher_no': entry.voucher_no, 'journal_entry_id': entry.pk})
+        return Response(self.get_serializer(batch).data)
+
+
+class MemberOpeningBalanceBatchViewSet(viewsets.ModelViewSet):
+    queryset = MemberOpeningBalanceBatch.objects.select_related('branch', 'created_by', 'submitted_by', 'posted_by', 'reconciled_by').prefetch_related('lines__member', 'lines__loan_product', 'lines__savings_product').order_by('-as_of_date', '-created_at')
+    serializer_class = MemberOpeningBalanceBatchSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+    filterset_fields = ['branch', 'as_of_date', 'status']
+    search_fields = ['reference', 'branch__name', 'lines__account_no', 'lines__member__member_no']
+
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, 'branch_id')
+
+    def perform_create(self, serializer):
+        batch = serializer.save()
+        record_audit(self.request.user, 'member_opening_balance.created', batch, {'reference': batch.reference, 'branch_id': batch.branch_id, 'line_count': batch.lines.count()})
+
+    def perform_update(self, serializer):
+        batch = serializer.save()
+        record_audit(self.request.user, 'member_opening_balance.updated', batch, {'reference': batch.reference})
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def submit(self, request, pk=None):
+        batch = MemberOpeningBalanceBatch.objects.select_for_update().get(pk=self.get_object().pk)
+        if batch.status != 'draft': raise ValidationError('Only draft member opening batches can be submitted.')
+        if batch.created_by_id != request.user.id: raise ValidationError('Only the batch creator may submit this batch.')
+        lines = list(batch.lines.select_related('member', 'loan_product', 'savings_product'))
+        if not lines: raise ValidationError('Add at least one member loan or savings account.')
+        account_numbers = [line.account_no for line in lines]
+        if len(account_numbers) != len(set(account_numbers)): raise ValidationError('Account numbers must be unique within the batch.')
+        for line in lines:
+            if line.member.branch_id != batch.branch_id or line.member.status != 'active' or line.member.approval_status != 'approved':
+                raise ValidationError(f'Member {line.member.member_no} is not eligible for this branch opening import.')
+            if line.account_type == 'loan':
+                if not line.loan_product_id or not line.loan_product.is_active or line.principal_outstanding <= 0:
+                    raise ValidationError(f'Loan line {line.account_no} has an invalid product or principal.')
+                if LoanAccount.objects.filter(account_no=line.account_no).exists(): raise ValidationError(f'Loan account number {line.account_no} already exists.')
+                if len(line.schedule) == 0: raise ValidationError(f'Loan line {line.account_no} has no remaining schedule.')
+                principal = sum((Decimal(str(item['principal_due'])) for item in line.schedule), Decimal('0.00'))
+                interest = sum((Decimal(str(item['interest_due'])) for item in line.schedule), Decimal('0.00'))
+                if principal != line.principal_outstanding or interest != line.interest_outstanding:
+                    raise ValidationError(f'Loan schedule totals do not match opening balances for {line.account_no}.')
+            else:
+                if not line.savings_product_id or not line.savings_product.is_active or line.savings_balance <= 0:
+                    raise ValidationError(f'Savings line {line.account_no} has an invalid product or balance.')
+                if SavingsAccount.objects.filter(account_no=line.account_no).exists(): raise ValidationError(f'Savings account number {line.account_no} already exists.')
+        batch.status = 'submitted'
+        batch.submitted_by = request.user
+        batch.submitted_at = timezone.now()
+        batch.save(update_fields=['status', 'submitted_by', 'submitted_at'])
+        record_audit(request.user, 'member_opening_balance.submitted', batch, {'line_count': len(lines)})
+        return Response(self.get_serializer(batch).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def post(self, request, pk=None):
+        batch = MemberOpeningBalanceBatch.objects.select_for_update().get(pk=self.get_object().pk)
+        if batch.status != 'submitted': raise ValidationError('Only submitted member opening batches can be posted.')
+        if batch.created_by_id == request.user.id or batch.submitted_by_id == request.user.id:
+            raise ValidationError('Maker-checker rule: the creator/submitting user cannot post this batch.')
+        lines = list(batch.lines.select_for_update().select_related('member', 'loan_product', 'savings_product'))
+        now = timezone.now()
+        for line in lines:
+            if line.account_type == 'loan':
+                if LoanAccount.objects.filter(account_no=line.account_no).exists(): raise ValidationError(f'Loan account number {line.account_no} already exists.')
+                if line.member.status != 'active' or line.member.approval_status != 'approved' or not line.loan_product.is_active:
+                    raise ValidationError(f'Loan line {line.account_no} is no longer eligible.')
+                application = LoanApplication.objects.create(
+                    member=line.member, product=line.loan_product, requested_amount=line.principal_outstanding,
+                    requested_periods=len(line.schedule), purpose=f'Opening balance import {batch.reference}',
+                    status='disbursed', applied_by=batch.created_by, reviewed_by=request.user,
+                    reviewed_at=now, review_note='Created by controlled member opening balance import.',
+                )
+                loan = LoanAccount.objects.create(
+                    application=application, account_no=line.account_no,
+                    principal_amount=line.principal_outstanding, total_interest=line.interest_outstanding,
+                    disbursed_on=line.disbursed_on, status='active',
+                )
+                installments = []
+                for number, item in enumerate(line.schedule, start=1):
+                    installments.append(Installment(
+                        loan=loan, number=number, due_date=date.fromisoformat(item['due_date']),
+                        principal_due=Decimal(str(item['principal_due'])), interest_due=Decimal(str(item['interest_due'])),
+                    ))
+                Installment.objects.bulk_create(installments)
+                line.loan_account = loan
+            else:
+                if SavingsAccount.objects.filter(account_no=line.account_no).exists(): raise ValidationError(f'Savings account number {line.account_no} already exists.')
+                if line.member.status != 'active' or line.member.approval_status != 'approved' or not line.savings_product.is_active:
+                    raise ValidationError(f'Savings line {line.account_no} is no longer eligible.')
+                account = SavingsAccount.objects.create(member=line.member, product=line.savings_product, account_no=line.account_no, opened_on=line.opened_on, status='active')
+                SavingsTransaction.objects.create(
+                    account=account, transaction_no=f'MOB-{batch.pk:06d}-{line.pk:06d}',
+                    transaction_type='deposit', amount=line.savings_balance, transaction_date=batch.as_of_date,
+                    channel='other', reference=f'Opening balance {batch.reference}', received_by=request.user,
+                )
+                line.savings_account = account
+            line.save(update_fields=['loan_account', 'savings_account'])
+        batch.status = 'posted'
+        batch.posted_by = request.user
+        batch.posted_at = now
+        batch.save(update_fields=['status', 'posted_by', 'posted_at'])
+        record_audit(request.user, 'member_opening_balance.posted', batch, {'line_count': len(lines), 'loan_accounts': sum(1 for x in lines if x.account_type == 'loan'), 'savings_accounts': sum(1 for x in lines if x.account_type == 'savings'), 'gl_journal_created': False})
+        return Response(self.get_serializer(batch).data)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reconcile(self, request, pk=None):
+        batch = MemberOpeningBalanceBatch.objects.select_for_update().get(pk=self.get_object().pk)
+        if batch.status != 'posted': raise ValidationError('Only posted member opening batches can be reconciled.')
+        settings_row = AccountingSettings.objects.first()
+        if not settings_row: raise ValidationError('Configure AccountingSettings before reconciling member subledgers.')
+        loan_gl_lines = JournalLine.objects.filter(entry__branch=batch.branch, entry__status='posted', entry__entry_date__lte=batch.as_of_date, account=settings_row.loan_receivable_account)
+        savings_gl_lines = JournalLine.objects.filter(entry__branch=batch.branch, entry__status='posted', entry__entry_date__lte=batch.as_of_date, account=settings_row.member_savings_liability_account)
+        loan_gl = sum((x.debit - x.credit for x in loan_gl_lines), Decimal('0.00'))
+        savings_gl = sum((x.credit - x.debit for x in savings_gl_lines), Decimal('0.00'))
+        loan_subledger = Decimal('0.00')
+        for loan in LoanAccount.objects.filter(application__member__branch=batch.branch, disbursed_on__lte=batch.as_of_date).prefetch_related('installments'):
+            for installment in loan.installments.all():
+                paid = RepaymentAllocation.objects.filter(installment=installment, repayment__received_on__lte=batch.as_of_date).aggregate(total=Sum('principal_amount'))['total'] or Decimal('0.00')
+                loan_subledger += installment.principal_due - paid
+        savings_subledger = Decimal('0.00')
+        for account in SavingsAccount.objects.filter(member__branch=batch.branch, opened_on__lte=batch.as_of_date).prefetch_related('transactions'):
+            for txn in account.transactions.filter(transaction_date__lte=batch.as_of_date):
+                savings_subledger += txn.amount if txn.transaction_type in ('deposit', 'interest') else -txn.amount
+        result = {
+            'as_of_date': batch.as_of_date.isoformat(),
+            'loan_principal_subledger': str(loan_subledger), 'loan_receivable_gl': str(loan_gl), 'loan_difference': str(loan_subledger - loan_gl),
+            'member_savings_subledger': str(savings_subledger), 'savings_liability_gl': str(savings_gl), 'savings_difference': str(savings_subledger - savings_gl),
+            'loan_interest_outstanding_in_schedule_not_in_gl_control': str(sum((x.interest_outstanding for x in batch.lines.filter(account_type='loan')), Decimal('0.00'))),
+        }
+        if loan_subledger != loan_gl or savings_subledger != savings_gl:
+            raise ValidationError({'reconciliation': 'Member subledger totals do not match the branch GL control accounts. Correct the opening GL or subledger before marking reconciled.', 'result': result})
+        batch.status = 'reconciled'
+        batch.reconciled_by = request.user
+        batch.reconciled_at = timezone.now()
+        batch.reconciliation = result
+        batch.save(update_fields=['status', 'reconciled_by', 'reconciled_at', 'reconciliation'])
+        record_audit(request.user, 'member_opening_balance.reconciled', batch, result)
         return Response(self.get_serializer(batch).data)
