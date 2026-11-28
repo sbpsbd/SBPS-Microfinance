@@ -21,7 +21,8 @@ class SamitySerializer(serializers.ModelSerializer):
 class MemberSerializer(serializers.ModelSerializer):
     class Meta:
         model = Member
-        fields = ['id', 'branch', 'samity', 'member_no', 'full_name', 'guardian_name', 'phone', 'address', 'gender', 'joined_on', 'status', 'created_at']
+        fields = ['id', 'branch', 'samity', 'group', 'category', 'member_no', 'full_name', 'guardian_name', 'father_name', 'mother_name', 'date_of_birth', 'national_id', 'birth_registration_no', 'occupation', 'nominee_name', 'nominee_relation', 'nominee_phone', 'photo_url', 'phone', 'address', 'gender', 'joined_on', 'status', 'approval_status', 'approved_by', 'approved_at', 'rejection_reason', 'created_at']
+        read_only_fields = ['created_at', 'approval_status', 'approved_by', 'approved_at', 'rejection_reason']
         read_only_fields = ['created_at']
     def validate(self, attrs):
         branch_value = attrs.get('branch', getattr(self.instance, 'branch', None))
@@ -29,6 +30,9 @@ class MemberSerializer(serializers.ModelSerializer):
         if branch_value and (allowed is False or (allowed is not None and branch_value.id != allowed)):
             raise serializers.ValidationError('You cannot create or move records outside your assigned branch.')
         samity = attrs.get('samity', getattr(self.instance, 'samity', None))
+        group = attrs.get('group', getattr(self.instance, 'group', None))
+        if group and branch_value and group.branch_id != branch_value.id:
+            raise serializers.ValidationError({'group': 'Member group must belong to the selected branch.'})
         branch = attrs.get('branch', getattr(self.instance, 'branch', None))
         if samity and branch and samity.branch_id != branch.id:
             raise serializers.ValidationError('Member branch must match the selected samity branch.')
@@ -482,4 +486,77 @@ class WorkingAreaLogSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'samity': 'Samity must belong to the selected branch.'})
         if start and end and end <= start:
             raise serializers.ValidationError({'end_time': 'End time must be later than start time.'})
+        return attrs
+
+
+from .models import MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook
+
+class MemberGroupSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MemberGroup
+        fields = '__all__'
+    def validate(self, attrs):
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        samity = attrs.get('samity', getattr(self.instance, 'samity', None))
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and branch and branch.pk != allowed):
+            raise serializers.ValidationError({'branch': 'You cannot manage groups outside your branch.'})
+        if samity and branch and samity.branch_id != branch.pk:
+            raise serializers.ValidationError({'samity': 'Samity must belong to the selected branch.'})
+        return attrs
+
+
+class MemberCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MemberCategory
+        fields = '__all__'
+
+
+class MemberDetailSerializer(serializers.ModelSerializer):
+    member_no = serializers.CharField(source='member.member_no', read_only=True)
+    class Meta:
+        model = MemberDetail
+        fields = '__all__'
+        read_only_fields = ['kyc_verified', 'kyc_verified_by', 'kyc_verified_at', 'updated_at']
+
+
+class MemberPassbookStockSerializer(serializers.ModelSerializer):
+    issued_quantity = serializers.IntegerField(read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
+    class Meta:
+        model = MemberPassbookStock
+        fields = ['id', 'branch', 'stock_reference', 'serial_start', 'serial_end', 'received_on', 'received_quantity', 'issued_quantity', 'available_quantity', 'notes', 'created_by', 'created_at']
+        read_only_fields = ['created_by', 'created_at']
+    def validate(self, attrs):
+        start = attrs.get('serial_start', getattr(self.instance, 'serial_start', None))
+        end = attrs.get('serial_end', getattr(self.instance, 'serial_end', None))
+        quantity = attrs.get('received_quantity', getattr(self.instance, 'received_quantity', None))
+        if start is not None and end is not None and end < start:
+            raise serializers.ValidationError({'serial_end': 'Serial end must be greater than or equal to serial start.'})
+        if start is not None and end is not None and quantity is not None and end - start + 1 != quantity:
+            raise serializers.ValidationError({'received_quantity': 'Quantity must match the inclusive serial number range.'})
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and branch and branch.pk != allowed):
+            raise serializers.ValidationError({'branch': 'You cannot manage stock outside your branch.'})
+        return attrs
+
+
+class MemberPassbookSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MemberPassbook
+        fields = '__all__'
+        read_only_fields = ['issued_by', 'created_at']
+    def validate(self, attrs):
+        member = attrs.get('member', getattr(self.instance, 'member', None))
+        stock = attrs.get('stock', getattr(self.instance, 'stock', None))
+        serial = attrs.get('serial_no', getattr(self.instance, 'serial_no', None))
+        if member and member.approval_status != 'approved':
+            raise serializers.ValidationError({'member': 'Only approved members may receive a passbook.'})
+        if member and stock and member.branch_id != stock.branch_id:
+            raise serializers.ValidationError({'stock': 'Passbook stock must belong to the member branch.'})
+        if stock and serial is not None and not (stock.serial_start <= serial <= stock.serial_end):
+            raise serializers.ValidationError({'serial_no': 'Serial number is outside this stock batch range.'})
+        if stock and stock.available_quantity <= 0 and not self.instance:
+            raise serializers.ValidationError({'stock': 'No passbooks remain in this stock batch.'})
         return attrs
