@@ -71,7 +71,7 @@ class SamityViewSet(viewsets.ModelViewSet):
     queryset = Samity.objects.select_related('branch').order_by('name')
     serializer_class = SamitySerializer
     def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SBPSPermission]
 
 class MemberViewSet(viewsets.ModelViewSet):
     queryset = Member.objects.select_related('branch', 'samity').order_by('member_no')
