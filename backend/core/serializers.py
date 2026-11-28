@@ -31,6 +31,19 @@ class LoanProductSerializer(serializers.ModelSerializer):
     class Meta:
         model = LoanProduct
         fields = '__all__'
+    def validate(self, attrs):
+        minimum = attrs.get('min_amount', getattr(self.instance, 'min_amount', None))
+        maximum = attrs.get('max_amount', getattr(self.instance, 'max_amount', None))
+        rate = attrs.get('annual_interest_rate', getattr(self.instance, 'annual_interest_rate', None))
+        min_periods = attrs.get('min_periods', getattr(self.instance, 'min_periods', None))
+        max_periods = attrs.get('max_periods', getattr(self.instance, 'max_periods', None))
+        if minimum is not None and maximum is not None and maximum < minimum:
+            raise serializers.ValidationError('Maximum loan amount must be greater than or equal to minimum amount.')
+        if rate is not None and rate < 0:
+            raise serializers.ValidationError('Interest rate cannot be negative.')
+        if min_periods is not None and max_periods is not None and max_periods < min_periods:
+            raise serializers.ValidationError('Maximum term must be greater than or equal to minimum term.')
+        return attrs
 
 class LoanApplicationSerializer(serializers.ModelSerializer):
     class Meta:
@@ -38,10 +51,10 @@ class LoanApplicationSerializer(serializers.ModelSerializer):
         fields = ['id','member','product','requested_amount','requested_periods','purpose','status','applied_by','reviewed_by','reviewed_at','review_note','created_at']
         read_only_fields = ['status','applied_by','reviewed_by','reviewed_at','review_note','created_at']
     def validate(self, attrs):
-        member = attrs.get('member')
-        product = attrs.get('product')
-        amount = attrs.get('requested_amount')
-        periods = attrs.get('requested_periods')
+        member = attrs.get('member', getattr(self.instance, 'member', None))
+        product = attrs.get('product', getattr(self.instance, 'product', None))
+        amount = attrs.get('requested_amount', getattr(self.instance, 'requested_amount', None))
+        periods = attrs.get('requested_periods', getattr(self.instance, 'requested_periods', None))
         if member and member.status != 'active':
             raise serializers.ValidationError('Only active members can apply for a loan.')
         if product and not product.is_active:
