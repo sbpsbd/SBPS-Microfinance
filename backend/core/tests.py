@@ -1338,3 +1338,38 @@ class LoanProvisioningPhase129Tests(TestCase):
         result=self.call_api(self.creator,'post',{'action':'approve'},policy_id=response.data['id'])
         self.assertEqual(result.status_code,400)
         self.assertEqual(self.policy_model.objects.get(pk=response.data['id']).status,'pending')
+
+
+class LoanInsuranceWorkflowTests(LoanAdvanceWorkflowTests):
+    def test_insurance_enrollment_claim_approval_and_payment_controls(self):
+        from .models import LoanInsuranceProduct, LoanInsuranceEnrollment, LoanInsuranceClaim
+        from .views import LoanInsuranceView
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        factory=APIRequestFactory()
+        view=LoanInsuranceView.as_view()
+        product=LoanInsuranceProduct.objects.create(code='TEST-COVER',name='Test Cover',provider_name='Test Insurer',coverage_amount=Decimal('5000'),premium_amount=Decimal('100'),created_by=self.user)
+        enrollment=LoanInsuranceEnrollment.objects.create(loan=self.loan_account,product=product,policy_number='TEST-POL-1',coverage_amount=product.coverage_amount,premium_amount=product.premium_amount,start_date=self.loan_account.disbursed_on,end_date=self.loan_account.disbursed_on+timedelta(days=365),enrolled_by=self.user)
+        submitter=get_user_model().objects.create_user(username='insurance-submitter')
+        reviewer=get_user_model().objects.create_user(username='insurance-reviewer')
+        payer=get_user_model().objects.create_user(username='insurance-payer')
+        StaffProfile.objects.create(user=submitter,role='field_officer',branch=self.branch)
+        StaffProfile.objects.create(user=reviewer,role='accountant',branch=self.branch)
+        StaffProfile.objects.create(user=payer,role='admin',branch=None)
+        incident=enrollment.start_date+timedelta(days=10)
+        req=factory.post('/api/insurance/claims/',{'enrollment_id':enrollment.id,'reference':'TEST-CLM-1','claim_type':'medical','incident_date':incident.isoformat(),'claim_amount':'1200','description':'Test claim'},format='json')
+        force_authenticate(req,user=submitter)
+        created=view(req,resource='claims')
+        self.assertEqual(created.status_code,201,created.data)
+        claim_id=created.data['id']
+        self.assertEqual(LoanInsuranceClaim.objects.get(pk=claim_id).status,'submitted')
+        req=factory.post('/api/insurance/claims/1/',{'action':'approve','approved_amount':'1000'},format='json')
+        force_authenticate(req,user=reviewer)
+        approved=view(req,resource='claims',record_id=claim_id)
+        self.assertEqual(approved.status_code,200,approved.data)
+        req=factory.post('/api/insurance/claims/1/',{'action':'pay','payment_reference':'BANK-REF-1'},format='json')
+        force_authenticate(req,user=payer)
+        paid=view(req,resource='claims',record_id=claim_id)
+        self.assertEqual(paid.status_code,200,paid.data)
+        self.assertEqual(paid.data['status'],'paid')
+        self.assertEqual(Decimal(paid.data['paid_amount']),Decimal('1000'))
+        self.assertEqual(LoanInsuranceClaim.objects.get(pk=claim_id).payment_reference,'BANK-REF-1')
