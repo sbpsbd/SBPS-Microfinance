@@ -101,3 +101,12 @@ The batch date is unique per branch. Posted batches and their journal entries ar
 - `POST /api/member-opening-balance-batches/{id}/reconcile/` compares branch loan principal and member savings subledger balances with the configured GL control accounts as of the batch date. Only exact matches become reconciled.
 
 This import creates **subledger records only** and deliberately does not create a GL journal. Post the corresponding branch opening balances through the general-ledger opening batch first; otherwise reconciliation will fail. Outstanding loan interest is retained in the remaining installment schedule but is not compared to the loan-receivable GL control, because the current accounting configuration does not define a separate accrued-interest receivable control account. This import does not recreate historical repayments, past savings movements, or the original complete loan history; it imports the remaining schedule and the opening savings balance as of the cut-off date.
+
+
+## Phase 12.1 — Loan approval ceiling controls
+
+- Loan approval now resolves the most specific active approval ceiling for the approver's role, designation and loan product. Product-specific and designation-specific rules override general rules.
+- When a matching ceiling exists, an approver cannot approve an application above their configured maximum.
+- If the matching ceiling requires second approval, the first approval moves the application to `pending_second_approval`. A different authorized approver must approve it before disbursement is possible.
+- The application records first and second approver identities/timestamps; audit events distinguish first, ordinary and second approvals.
+- For backward compatibility, no configured matching ceiling means the existing single-approval workflow remains in effect. Configure ceilings for every approving role/product before relying on this control in production.
