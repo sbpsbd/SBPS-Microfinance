@@ -488,6 +488,8 @@ class TellerCloseViewSet(viewsets.ModelViewSet):
         business_date = serializer.validated_data['business_date']
         cash_account = serializer.validated_data['cash_account']
         Branch.objects.select_for_update().get(pk=branch.pk)
+        if business_date > timezone.localdate():
+            raise ValidationError({'business_date': 'A teller close cannot be recorded for a future date.'})
         if not AccountingSettings.objects.filter(pk=1, cash_account=cash_account).exists():
             raise ValidationError({'cash_account': 'Daily teller close must use the cash account configured in Accounting Settings.'})
         if TellerClose.objects.filter(branch=branch, cash_account=cash_account, business_date__gt=business_date).exists():
@@ -502,10 +504,12 @@ class TellerCloseViewSet(viewsets.ModelViewSet):
                 'opening_balance': f'Opening cash must match the previous close ({previous.counted_balance}) dated {previous.business_date}.'
             })
 
+        movement_start = previous.business_date + timedelta(days=1) if previous else business_date
         movement = JournalLine.objects.filter(
             entry__branch=branch,
             entry__status='posted',
-            entry__entry_date=business_date,
+            entry__entry_date__gte=movement_start,
+            entry__entry_date__lte=business_date,
             account=cash_account,
         ).aggregate(debits=Sum('debit'), credits=Sum('credit'))
         debits = movement['debits'] or Decimal('0.00')
