@@ -136,6 +136,25 @@ class Member(models.Model):
     def __str__(self): return f'{self.member_no} - {self.full_name}'
 
 
+class MemberDetail(models.Model):
+    member = models.OneToOneField(Member, on_delete=models.PROTECT, related_name='details')
+    marital_status = models.CharField(max_length=20, blank=True)
+    spouse_name = models.CharField(max_length=180, blank=True)
+    education = models.CharField(max_length=100, blank=True)
+    household_size = models.PositiveSmallIntegerField(null=True, blank=True)
+    village = models.CharField(max_length=120, blank=True)
+    union_name = models.CharField(max_length=120, blank=True)
+    upazila = models.CharField(max_length=120, blank=True)
+    district = models.CharField(max_length=120, blank=True)
+    nominee_national_id = models.CharField(max_length=40, blank=True)
+    kyc_verified = models.BooleanField(default=False)
+    kyc_verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    kyc_verified_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    def __str__(self): return f'Details: {self.member.member_no}'
+
+
 class MemberPassbookStock(models.Model):
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='passbook_stocks')
     stock_reference = models.CharField(max_length=60)
