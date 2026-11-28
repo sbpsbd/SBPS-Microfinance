@@ -13,8 +13,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer
+from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -309,10 +309,55 @@ class JournalEntryViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(entry).data)
 
 
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reverse(self, request, pk=None):
+        original = JournalEntry.objects.select_for_update().select_related('branch').get(pk=self.get_object().pk)
+        if original.status != 'posted':
+            raise ValidationError('Only posted journal entries can be reversed.')
+        if original.reversal_of_id:
+            raise ValidationError('A reversal journal cannot itself be reversed. Create a separately reviewed correction if required.')
+        if JournalEntry.objects.filter(reversal_of=original).exists():
+            raise ValidationError('This journal entry has already been reversed.')
+        if original.created_by_id == request.user.id or original.posted_by_id == request.user.id:
+            raise ValidationError('Maker-checker rule: the original creator or poster cannot reverse this journal.')
+        original_lines = list(original.lines.select_related('account').all())
+        if len(original_lines) < 2:
+            raise ValidationError('The original journal has no valid lines to reverse.')
+        reversal = JournalEntry.objects.create(
+            branch=original.branch,
+            voucher_no=f'RV-{original.pk:08d}',
+            source_reference=f'journal_reversal:{original.pk}',
+            reversal_of=original,
+            entry_date=timezone.localdate(),
+            narration=f'Reversal of {original.voucher_no}: {original.narration}'[:2000],
+            status='posted',
+            created_by=request.user,
+            posted_by=request.user,
+            posted_at=timezone.now(),
+        )
+        JournalLine.objects.bulk_create([
+            JournalLine(
+                entry=reversal,
+                account=line.account,
+                debit=line.credit,
+                credit=line.debit,
+                description=f'Reversal: {line.description or original.voucher_no}'[:255],
+            )
+            for line in original_lines
+        ])
+        record_audit(request.user, 'journal_entry.reversed', reversal, {
+            'original_journal_id': original.pk,
+            'original_voucher_no': original.voucher_no,
+        })
+        return Response(self.get_serializer(reversal).data, status=status.HTTP_201_CREATED)
+
+
+
 # Financial reports are based only on posted double-entry journal lines.
 from django.db.models import Sum, Q
 from django.utils.dateparse import parse_date
-from .models import ChartOfAccount, JournalEntry, JournalLine
+from .models import ChartOfAccount, JournalEntry, JournalLine, TellerClose
 
 def report_dates(request):
     date_from = parse_date(request.query_params.get('date_from','1900-01-01'))
@@ -422,6 +467,62 @@ class CashbookReportView(AccountLedgerReportView):
         data['report']='cashbook_or_bankbook'
         data['note']='Select the cash or bank chart-of-account ID. This report shows posted journal movements only.'
         return response
+
+
+class TellerCloseViewSet(viewsets.ModelViewSet):
+    """Immutable daily cash close with system-calculated expected cash and variance."""
+    queryset = TellerClose.objects.select_related('branch', 'cash_account', 'closed_by').order_by('-business_date', '-closed_at')
+    serializer_class = TellerCloseSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get', 'post', 'head', 'options']
+    filterset_fields = ['branch', 'business_date', 'cash_account']
+
+    def get_queryset(self):
+        return scope_queryset(super().get_queryset(), self.request.user, relation='branch')
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        branch = serializer.validated_data['branch']
+        business_date = serializer.validated_data['business_date']
+        cash_account = serializer.validated_data['cash_account']
+        Branch.objects.select_for_update().get(pk=branch.pk)
+
+        previous = TellerClose.objects.filter(
+            branch=branch, cash_account=cash_account, business_date__lt=business_date
+        ).order_by('-business_date').first()
+        opening = serializer.validated_data['opening_balance']
+        if previous and opening != previous.counted_balance:
+            raise ValidationError({
+                'opening_balance': f'Opening cash must match the previous close ({previous.counted_balance}) dated {previous.business_date}.'
+            })
+
+        movement = JournalLine.objects.filter(
+            entry__branch=branch,
+            entry__status='posted',
+            entry__entry_date=business_date,
+            account=cash_account,
+        ).aggregate(debits=Sum('debit'), credits=Sum('credit'))
+        debits = movement['debits'] or Decimal('0.00')
+        credits = movement['credits'] or Decimal('0.00')
+        expected = opening + debits - credits
+        counted = serializer.validated_data['counted_balance']
+        close = serializer.save(
+            expected_balance=expected,
+            variance=counted - expected,
+            status='closed',
+            closed_by=request.user,
+        )
+        record_audit(request.user, 'teller_close.completed', close, {
+            'branch_id': branch.pk,
+            'business_date': str(business_date),
+            'cash_account_id': cash_account.pk,
+            'expected_balance': str(expected),
+            'counted_balance': str(counted),
+            'variance': str(counted - expected),
+        })
+        return Response(self.get_serializer(close).data, status=status.HTTP_201_CREATED)
 
 
 class ApprovalQueueView(APIView):
