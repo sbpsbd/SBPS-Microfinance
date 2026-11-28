@@ -357,3 +357,72 @@ class SetupMasterAPITests(TestCase):
         })
         self.assertFalse(serializer.is_valid())
         self.assertIn('non_field_errors', serializer.errors)
+
+
+from .models import WorkingAreaLog, StaffProfile, Samity
+from .views import BranchViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet
+
+
+class OfficeModuleAPITests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.organization = Organization.objects.create(name='Office Test Org', short_name='OTO')
+        self.branch = Branch.objects.create(organization=self.organization, name='Office A', code='OFF-A')
+        self.admin = get_user_model().objects.create_superuser(username='office-admin', email='office-admin@example.test', password='test')
+        self.officer = get_user_model().objects.create_user(username='field-officer')
+        StaffProfile.objects.create(user=self.officer, branch=self.branch, role='field_officer', employee_id='EMP-001')
+        self.samity = Samity.objects.create(branch=self.branch, code='SAM-001', name='Samity One')
+
+    def test_branch_office_can_be_listed(self):
+        request = self.factory.get('/api/branches/')
+        force_authenticate(request, user=self.admin)
+        response = BranchViewSet.as_view({'get': 'list'})(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+
+    def test_branch_samity_view_uses_same_samity_record(self):
+        request = self.factory.get('/api/samities-branch/?branch=%s' % self.branch.pk)
+        force_authenticate(request, user=self.admin)
+        response = BranchSamityViewSet.as_view({'get': 'list'})(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]['id'], self.samity.pk)
+        self.assertEqual(Samity.objects.count(), 1)
+
+    def test_employee_directory_lists_staff_profiles(self):
+        request = self.factory.get('/api/employees/')
+        force_authenticate(request, user=self.admin)
+        response = EmployeeViewSet.as_view({'get': 'list'})(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]['employee_id'], 'EMP-001')
+
+    def test_field_officer_can_create_and_submit_own_working_log(self):
+        request = self.factory.post('/api/working-area-logs/', {
+            'branch': self.branch.pk, 'samity': self.samity.pk,
+            'work_date': '2026-11-28', 'area_name': 'Newargachha',
+            'activity': 'Member visit', 'start_time': '09:00',
+            'end_time': '10:00', 'member_visits': 4,
+        }, format='json')
+        force_authenticate(request, user=self.officer)
+        response = WorkingAreaLogViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 201)
+        log = WorkingAreaLog.objects.get()
+        self.assertEqual(log.employee_id, self.officer.pk)
+        self.assertEqual(log.status, 'draft')
+
+        request = self.factory.post('/api/working-area-logs/%s/submit/' % log.pk)
+        force_authenticate(request, user=self.officer)
+        response = WorkingAreaLogViewSet.as_view({'post': 'submit'})(request, pk=log.pk)
+        self.assertEqual(response.status_code, 200)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'submitted')
+
+    def test_working_log_rejects_samity_from_another_branch(self):
+        other_branch = Branch.objects.create(organization=self.organization, name='Office B', code='OFF-B')
+        other_samity = Samity.objects.create(branch=other_branch, code='SAM-002', name='Other Samity')
+        serializer = WorkingAreaLogSerializer(data={
+            'branch': self.branch.pk, 'samity': other_samity.pk,
+            'work_date': '2026-11-28', 'area_name': 'Area',
+            'activity': 'Visit',
+        }, context={'request': type('Request', (), {'user': self.officer})()})
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('samity', serializer.errors)
