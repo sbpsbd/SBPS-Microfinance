@@ -144,3 +144,45 @@ Example request body for `POST /api/teller-closes/`:
 The response includes `expected_balance` and `variance` calculated by the server. The selected cash account must match the cash account configured in Accounting Settings. This is a branch-level daily cash close, not a per-employee cash drawer reconciliation.
 
 **Verification required:** generate and apply migrations, run the Django checks and tests, and test duplicate close, wrong opening balance, branch isolation, maker-checker reversal and reversal-of-reversal rejection before live use.
+
+
+## Phase 6.6 – field collection sheets and cashier handover
+
+- Field officers create a daily sheet with `POST /api/field-collection-sheets/`, supplying `samity` and `business_date`. Branch and field officer are assigned by the server. A unique officer/samity/date constraint prevents duplicate sheets.
+- The officer submits the sheet through `POST /api/field-collection-sheets/{id}/submit/` with `cash_handed_over` and optional notes. The system totals that officer's cash loan repayments and cash savings deposits for the selected samity/date. Non-cash collections and savings withdrawals are excluded.
+- The cashier verifies through `POST /api/field-collection-sheets/{id}/verify/` with `cash_received` and optional notes. The API records two separate variances: amount handed over minus system cash collections, and amount received by cashier minus amount handed over.
+- Field officers can view only their own sheets; branch-scoped cashier and accounting roles can view branch sheets. Verification is restricted to authorized cashier/manager/accountant/admin roles and the field officer cannot verify their own sheet.
+- After submission, the system blocks additional cash loan repayments and cash savings deposits by that officer for that samity/date. The samity row is locked during submission and cash collection posting to reduce race conditions.
+- Read daily collection reports from `GET /api/field-collection-sheets/?business_date=YYYY-MM-DD&samity={id}`; filter by branch, status and field officer as permitted by role.
+
+Example create request:
+
+```json
+{
+  "samity": 1,
+  "business_date": "2026-11-28",
+  "notes": "Weekly meeting collection"
+}
+```
+
+Example submit request:
+
+```json
+{
+  "cash_handed_over": "12500.00",
+  "notes": "Cash handed to branch cashier"
+}
+```
+
+Example cashier verification request:
+
+```json
+{
+  "cash_received": "12400.00",
+  "notes": "Short by Tk 100; discrepancy recorded"
+}
+```
+
+**Scope note:** This is a samity/day cash collection sheet, not yet a full per-member passbook/receipt print workflow or a bank/mobile-money settlement reconciliation. The report is based on the operational repayment and savings transaction records, so the API and database migrations must be applied before use.
+
+**Verification required:** generate and apply migrations, run `python manage.py check` and `python manage.py test core`, then test field-officer isolation, cashier branch isolation, duplicate sheets, submitted-sheet collection locking, and both variance calculations before live deployment.
