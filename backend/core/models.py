@@ -20,10 +20,40 @@ class StaffProfile(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, null=True, blank=True)
     role = models.CharField(max_length=40, choices=[('admin','Administrator'),('manager','Branch Manager'),('accountant','Accountant'),('field_officer','Field Officer'),('cashier','Cashier'),('auditor','Auditor')])
+    employee_id = models.CharField(max_length=40, unique=True, null=True, blank=True)
+    designation = models.ForeignKey('Designation', on_delete=models.PROTECT, null=True, blank=True, related_name='employees')
+    phone = models.CharField(max_length=30, blank=True)
+    address = models.TextField(blank=True)
+    joined_on = models.DateField(null=True, blank=True)
+    employment_status = models.CharField(max_length=12, choices=[('active','Active'),('inactive','Inactive'),('resigned','Resigned')], default='active')
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    def __str__(self): return self.user.get_username()
+    def __str__(self): return self.employee_id or self.user.get_username()
+
+
+class WorkingAreaLog(models.Model):
+    STATUSES = [('draft', 'Draft'), ('submitted', 'Submitted'), ('approved', 'Approved')]
+    employee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='working_area_logs')
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='working_area_logs')
+    samity = models.ForeignKey(Samity, on_delete=models.PROTECT, null=True, blank=True, related_name='working_area_logs')
+    work_date = models.DateField()
+    area_name = models.CharField(max_length=180)
+    activity = models.CharField(max_length=180)
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
+    member_visits = models.PositiveIntegerField(default=0)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    notes = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=STATUSES, default='draft')
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='working_logs_reviewed')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-work_date', '-created_at']
+    def __str__(self): return f'{self.employee} - {self.work_date} - {self.area_name}'
+
 
 class AuditEvent(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
