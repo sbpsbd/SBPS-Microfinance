@@ -1562,9 +1562,9 @@ class BankReconciliationReportView(APIView):
             ledger_lines = ledger_lines.filter(account_id=account_id)
 
         account_ids = set(statement_lines.values_list('bank_account_id', flat=True))
-        account_ids.update(
-            ledger_lines.filter(account__account_type='asset').values_list('account_id', flat=True)
-        )
+        configured_bank_account_id = AccountingSettings.objects.filter(pk=1).values_list('bank_account_id', flat=True).first()
+        if configured_bank_account_id:
+            account_ids.add(configured_bank_account_id)
         accounts = ChartOfAccount.objects.filter(pk__in=account_ids, account_type='asset').order_by('code')
         results = []
         for account in accounts:
