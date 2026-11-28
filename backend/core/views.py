@@ -1135,3 +1135,183 @@ class PKSFDataReportView(APIView):
             })
 
         raise ValidationError({'report_key': 'Supported preliminary PKSF extracts: pomis-1, pomis-2, pomis-3.'})
+
+
+class PKSFFinancialReportView(APIView):
+    """Preliminary GL-backed POMIS-4/5/6 and POMIS-5A extracts; not regulator-certified forms."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request, report_key):
+        date_from, date_to = report_dates(request)
+        branch_id = report_branch_id(request)
+        accounts = ChartOfAccount.objects.filter(is_active=True).order_by('code')
+
+        def lines(start, end):
+            qs = JournalLine.objects.filter(
+                entry__status='posted',
+                entry__entry_date__gte=start,
+                entry__entry_date__lte=end,
+            )
+            if branch_id is not None:
+                qs = qs.filter(entry__branch_id=branch_id)
+            return qs
+
+        def totals_for(account, start, end):
+            result = lines(start, end).filter(account=account).aggregate(
+                debit=Sum('debit'), credit=Sum('credit')
+            )
+            return result['debit'] or Decimal('0.00'), result['credit'] or Decimal('0.00')
+
+        fy_start = date(date_to.year if date_to.month >= 7 else date_to.year - 1, 7, 1)
+
+        if report_key == 'pomis-4':
+            rows = []
+            total_month_income = total_month_expense = Decimal('0.00')
+            total_fy_income = total_fy_expense = Decimal('0.00')
+            total_cum_income = total_cum_expense = Decimal('0.00')
+            for account in accounts.filter(account_type__in=['income', 'expense']):
+                md, mc = totals_for(account, date_from, date_to)
+                yd, yc = totals_for(account, fy_start, date_to)
+                cd, cc = totals_for(account, date(1900, 1, 1), date_to)
+                sign = Decimal('1.00') if account.account_type == 'income' else Decimal('-1.00')
+                month_amount = (mc - md) * sign
+                fy_amount = (yc - yd) * sign
+                cumulative_amount = (cc - cd) * sign
+                if account.account_type == 'income':
+                    total_month_income += month_amount
+                    total_fy_income += fy_amount
+                    total_cum_income += cumulative_amount
+                else:
+                    total_month_expense += month_amount
+                    total_fy_expense += fy_amount
+                    total_cum_expense += cumulative_amount
+                rows.append({
+                    'account_code': account.code, 'account_name': account.name,
+                    'account_type': account.account_type,
+                    'this_month': month_amount, 'this_fiscal_year': fy_amount,
+                    'cumulative': cumulative_amount,
+                })
+            return Response({
+                'report': report_key, 'basis': 'posted_general_ledger_entries_only',
+                'branch_id': branch_id, 'month_from': date_from, 'month_to': date_to,
+                'fiscal_year_from': fy_start, 'fiscal_year_to': date_to,
+                'rows': rows,
+                'totals': {
+                    'month_income': total_month_income, 'month_expense': total_month_expense,
+                    'month_surplus_deficit': total_month_income - total_month_expense,
+                    'fy_income': total_fy_income, 'fy_expense': total_fy_expense,
+                    'fy_surplus_deficit': total_fy_income - total_fy_expense,
+                    'cumulative_income': total_cum_income, 'cumulative_expense': total_cum_expense,
+                    'cumulative_surplus_deficit': total_cum_income - total_cum_expense,
+                },
+                'limitations': ['Account heads must be mapped to the applicable PKSF POMIS-4 schedule before submission.'],
+            })
+
+        if report_key == 'pomis-5':
+            rows = []
+            totals = {key: Decimal('0.00') for key in ['asset', 'liability', 'equity', 'income', 'expense']}
+            for account in accounts:
+                debit, credit = totals_for(account, date(1900, 1, 1), date_to)
+                if account.account_type == 'asset':
+                    balance = debit - credit
+                elif account.account_type in ('liability', 'equity', 'income'):
+                    balance = credit - debit
+                else:
+                    balance = debit - credit
+                totals[account.account_type] += balance
+                rows.append({
+                    'account_code': account.code, 'account_name': account.name,
+                    'account_type': account.account_type, 'balance': balance,
+                })
+            retained_surplus = totals['income'] - totals['expense']
+            liabilities_equity = totals['liability'] + totals['equity'] + retained_surplus
+            return Response({
+                'report': report_key, 'basis': 'cumulative_posted_general_ledger_entries',
+                'branch_id': branch_id, 'as_of': date_to, 'rows': rows,
+                'totals': {
+                    'assets': totals['asset'], 'liabilities': totals['liability'],
+                    'equity': totals['equity'], 'current_and_retained_surplus': retained_surplus,
+                    'liabilities_plus_equity_and_surplus': liabilities_equity,
+                    'difference_assets_less_liabilities_equity': totals['asset'] - liabilities_equity,
+                    'balanced': totals['asset'] == liabilities_equity,
+                },
+                'limitations': ['This extract has no PKSF POMIS-5 line-item mapping, schedules or note cross-references.'],
+            })
+
+        if report_key == 'pomis-6':
+            settings = AccountingSettings.objects.filter(pk=1).first()
+            if not settings:
+                raise ValidationError({'accounting_settings': 'Configure Accounting Settings before generating POMIS-6.'})
+            cash_bank_ids = [settings.cash_account_id, settings.bank_account_id]
+            cash_bank_accounts = accounts.filter(pk__in=cash_bank_ids)
+            rows = []
+            total_receipts = total_payments = Decimal('0.00')
+            for account in cash_bank_accounts:
+                debit, credit = totals_for(account, date_from, date_to)
+                receipts = debit
+                payments = credit
+                total_receipts += receipts
+                total_payments += payments
+                rows.append({
+                    'account_code': account.code, 'account_name': account.name,
+                    'opening_debit_less_credit': totals_for(account, date(1900, 1, 1), date_from - timedelta(days=1))[0] - totals_for(account, date(1900, 1, 1), date_from - timedelta(days=1))[1],
+                    'period_receipts_debit': receipts, 'period_payments_credit': payments,
+                    'closing_debit_less_credit': totals_for(account, date(1900, 1, 1), date_to)[0] - totals_for(account, date(1900, 1, 1), date_to)[1],
+                })
+            return Response({
+                'report': report_key, 'basis': 'posted_cash_and_bank_control_account_movements',
+                'branch_id': branch_id, 'date_from': date_from, 'date_to': date_to,
+                'accounts': rows, 'total_receipts': total_receipts, 'total_payments': total_payments,
+                'limitations': [
+                    'This is a cash/bank control-account movement extract, not the official POMIS-6 receipt/payment classification.',
+                    'It includes all posted journal debits/credits to configured cash and bank accounts; opening balances and transfers may require regulator-specific treatment.',
+                ],
+            })
+
+        if report_key == 'pomis-5a':
+            member_filter = Member.objects.all()
+            if branch_id is not None:
+                member_filter = member_filter.filter(branch_id=branch_id)
+            loan_qs = LoanAccount.objects.filter(
+                application__member__in=member_filter, disbursed_on__lte=date_to
+            ).select_related('application__member')
+            savings_qs = SavingsAccount.objects.filter(member__in=member_filter, opened_on__lte=date_to)
+            gender_rows = []
+            for gender in ('male', 'female', 'other'):
+                gender_loans = loan_qs.filter(application__member__gender=gender)
+                disbursed = gender_loans.filter(disbursed_on__lte=date_to)
+                principal_disbursed = sum((x.principal_amount for x in disbursed), Decimal('0.00'))
+                principal_recovered = RepaymentAllocation.objects.filter(
+                    installment__loan__in=disbursed,
+                    repayment__received_on__lte=date_to,
+                ).aggregate(total=Sum('principal_amount'))['total'] or Decimal('0.00')
+                principal_due = sum((x.principal_due for loan in disbursed for x in loan.installments.all()), Decimal('0.00'))
+                principal_paid = sum((x.principal_paid for loan in disbursed for x in loan.installments.all()), Decimal('0.00'))
+                savings_balance = Decimal('0.00')
+                for account in savings_qs.filter(member__gender=gender):
+                    for txn in account.transactions.filter(transaction_date__lte=date_to):
+                        savings_balance += txn.amount if txn.transaction_type in ('deposit', 'interest') else -txn.amount
+                gender_rows.append({
+                    'gender': gender, 'cumulative_loan_disbursement': principal_disbursed,
+                    'cumulative_principal_recovery_from_allocations': principal_recovered,
+                    'principal_outstanding_from_installment_schedule': principal_due - principal_paid,
+                    'member_savings_balance': savings_balance,
+                    'loan_account_count': disbursed.count(),
+                })
+            return Response({
+                'report': report_key, 'basis': 'operational_subledgers_as_of_date',
+                'branch_id': branch_id, 'as_of': date_to, 'gender_summary': gender_rows,
+                'totals': {
+                    'cumulative_loan_disbursement': sum((x['cumulative_loan_disbursement'] for x in gender_rows), Decimal('0.00')),
+                    'cumulative_principal_recovery': sum((x['cumulative_principal_recovery_from_allocations'] for x in gender_rows), Decimal('0.00')),
+                    'principal_outstanding': sum((x['principal_outstanding_from_installment_schedule'] for x in gender_rows), Decimal('0.00')),
+                    'member_savings_balance': sum((x['member_savings_balance'] for x in gender_rows), Decimal('0.00')),
+                },
+                'limitations': [
+                    'This is a limited operational note, not the official POMIS-5A note schedule.',
+                    'PKSF fund receipts/refunds, service charge paid/overdue, write-off and cumulative field write-off are not tracked in dedicated subledgers yet.',
+                    'Principal disbursement and recovery totals are not substitutes for approved PKSF cumulative definitions.',
+                ],
+            })
+
+        raise ValidationError({'report_key': 'Supported preliminary financial extracts: pomis-4, pomis-5, pomis-5a, pomis-6.'})
