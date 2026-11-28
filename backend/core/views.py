@@ -1530,3 +1530,78 @@ class MRADataReportView(APIView):
             })
 
         raise ValidationError({'report_key': 'Supported MRA extracts: operational-summary, data-readiness.'})
+
+
+class BankReconciliationSummaryView(APIView):
+    """Read-only branch-scoped bank statement and unmatched GL movement summary."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request):
+        date_from, date_to = report_dates(request)
+        branch_id = report_branch_id(request)
+        statement_lines = BankStatementLine.objects.select_related('bank_account')
+        ledger_lines = JournalLine.objects.filter(
+            entry__status='posted',
+            entry__entry_date__gte=date_from,
+            entry__entry_date__lte=date_to,
+        ).select_related('account', 'entry')
+
+        if branch_id is not None:
+            statement_lines = statement_lines.filter(branch_id=branch_id)
+            ledger_lines = ledger_lines.filter(entry__branch_id=branch_id)
+
+        account_id = request.query_params.get('bank_account_id')
+        if account_id:
+            try:
+                account_id = int(account_id)
+            except (TypeError, ValueError):
+                raise ValidationError({'bank_account_id': 'Provide a valid chart-of-accounts ID.'})
+            if not ChartOfAccount.objects.filter(pk=account_id, account_type='asset', is_active=True).exists():
+                raise ValidationError({'bank_account_id': 'Select an active asset account.'})
+            statement_lines = statement_lines.filter(bank_account_id=account_id)
+            ledger_lines = ledger_lines.filter(account_id=account_id)
+
+        account_ids = set(statement_lines.values_list('bank_account_id', flat=True))
+        account_ids.update(
+            ledger_lines.filter(account__account_type='asset').values_list('account_id', flat=True)
+        )
+        accounts = ChartOfAccount.objects.filter(pk__in=account_ids, account_type='asset').order_by('code')
+        results = []
+        for account in accounts:
+            statement = statement_lines.filter(bank_account=account)
+            ledger = ledger_lines.filter(account=account)
+            statement_totals = statement.aggregate(
+                statement_count=Count('id'),
+                matched_count=Count('id', filter=Q(matched_journal_line__isnull=False)),
+                statement_total=Sum('amount'),
+                matched_total=Sum('amount', filter=Q(matched_journal_line__isnull=False)),
+                unmatched_total=Sum('amount', filter=Q(matched_journal_line__isnull=True)),
+            )
+            unmatched_ledger = ledger.filter(bank_statement_match__isnull=True).aggregate(
+                line_count=Count('id'),
+                debit_total=Sum('debit'),
+                credit_total=Sum('credit'),
+            )
+            results.append({
+                'bank_account_id': account.pk,
+                'account_code': account.code,
+                'account_name': account.name,
+                'statement_line_count': statement_totals['statement_count'] or 0,
+                'matched_statement_line_count': statement_totals['matched_count'] or 0,
+                'unmatched_statement_line_count': (statement_totals['statement_count'] or 0) - (statement_totals['matched_count'] or 0),
+                'statement_net_amount': statement_totals['statement_total'] or Decimal('0.00'),
+                'matched_statement_net_amount': statement_totals['matched_total'] or Decimal('0.00'),
+                'unmatched_statement_net_amount': statement_totals['unmatched_total'] or Decimal('0.00'),
+                'unmatched_gl_line_count': unmatched_ledger['line_count'] or 0,
+                'unmatched_gl_net_amount': (unmatched_ledger['debit_total'] or Decimal('0.00')) - (unmatched_ledger['credit_total'] or Decimal('0.00')),
+            })
+
+        return Response({
+            'report': 'bank-reconciliation-summary',
+            'basis': 'statement_rows_matched_one_to_one_to_posted_gl_lines',
+            'branch_id': branch_id,
+            'date_from': date_from,
+            'date_to': date_to,
+            'bank_accounts': results,
+            'warning': 'This is an operational matching summary, not a bank confirmation or audited reconciliation. Investigate timing differences, fees and omitted statement rows before sign-off.',
+        })
