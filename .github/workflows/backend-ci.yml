@@ -84,4 +84,5 @@ jobs:
           docker compose --env-file .env.example -f docker-compose.offline.yml config --quiet
           docker build -t sbps-microfinance-api:ci ./backend
           docker build -t sbps-microfinance-web:ci ./web
+          pwsh -NoProfile -Command '$files = Get-ChildItem deployment -Filter *.ps1; foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
           rm -f .env
