@@ -130,6 +130,7 @@ class Member(models.Model):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='members_approved')
     approved_at = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='members_created')
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta:
         ordering = ['member_no']
