@@ -25,6 +25,7 @@ This is an active development project, not a production-ready financial system. 
 - Audit events, maker-checker workflows, teller closing, field collection sheets, and journal reversals
 - Setup masters: designations, investors, loan purposes, holidays, process/time configuration, approval ceilings, product mappings, account mappings, application settings, and family grace rules
 - Bank statement capture, one-to-one matching against posted GL lines, reconciliation summary reports, and maker-checker general-ledger opening balance batches
+- Configurable, independently approved loan-loss provision policies and immutable branch/date provision snapshots with loan-level risk bands
 - Preliminary operational, PKSF-style, and MRA-oriented report extracts
 
 Office modules reuse canonical Branch and Samity records, add employee profile metadata to StaffProfile, and provide employee-submitted/reviewer-approved working-area logs. Member registration is pending until a different admin/manager approves it; loan applications and savings-account opening require approved members. Passbook issue is limited to approved members and stock serial ranges. Member details currently store KYC metadata and a photo URL; secure document/image upload and encrypted identity-document storage are not implemented. Setup masters currently provide audited, role-protected CRUD APIs and Django Admin maintenance. Approval ceilings, process/time rules, product/account mappings, and family grace rules are stored as configuration but are not yet enforced by all transaction workflows. Investor records do not yet create investment receipts or liabilities; application settings do not yet control every frontend behavior. The web and Android clients are not yet connected to these APIs. These features require full runtime testing, accounting reconciliation, security review, and regulatory validation. Preliminary report extracts are not official MRA/PKSF submissions or compliance certificates.
@@ -175,3 +176,16 @@ This import creates **subledger records only** and deliberately does not create 
 - Delinquency classification uses the oldest unpaid overdue installment: current, 1–29, 30–59, 60–89, and 90+ days. Overdue installment principal and interest are reported separately from the full-loan principal-at-risk exposure.
 - The response includes portfolio totals, PAR ratios, risk-classification totals, overdue ageing, and a samity-level risk breakdown. Optional loan details include account/member, outstanding balances, days past due, and risk class.
 - These are management analytics, not official MRA/PKSF loan classification, provisioning, or write-off calculations. Apply the organization's approved policy and official regulatory instructions before using the figures in statutory returns.
+
+
+## Loan-loss provisioning (Phase 12.9)
+
+Provisioning is policy-driven. Administrators/accountants create an effective-dated policy with ordered DPD bands and percentage rates; a different administrator/accountant must approve it before a run can be generated. A policy must cover day 0 through an open-ended final band. Runs snapshot active loans, days past due, outstanding principal/interest, applied rate, and required provision. Repeating a run for the same policy, branch, and date returns the existing immutable snapshot.
+
+- `GET /api/provisioning/` — list policies
+- `POST /api/provisioning/` — create policy (pending approval)
+- `POST /api/provisioning/{policy_id}/` with `{"action":"approve"}` or `{"action":"reject","reason":"..."}`
+- `POST /api/provisioning/` with `{"action":"run","policy_id":1,"as_of":"YYYY-MM-DD","branch_id":1}` — generate snapshot; omit branch_id for organization-wide run where authorized
+- `GET /api/provisioning/runs/{run_id}/` — retrieve run and loan-level lines
+
+The configured rates are SBPS management policy inputs, not claimed MRA/PKSF regulatory rates. DPD is the maximum overdue age across unpaid installments; provision is calculated on outstanding principal only. This is a management register, not an official classified-loan return. No GL journal is posted and no provision expense/liability is changed. Obtain board/accountant approval of policy, accounting basis, and official regulatory mapping before production use.
