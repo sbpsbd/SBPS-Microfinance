@@ -233,3 +233,52 @@ class MRAReportingAPITests(TestCase):
     def test_invalid_report_key_is_rejected(self):
         response = self.get_report('unknown-report')
         self.assertEqual(response.status_code, 400)
+
+
+from .models import BankStatementLine
+from .views import BankStatementLineViewSet
+
+
+class BankReconciliationTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.accountant = get_user_model().objects.create_user(username='bank-accountant')
+        StaffProfile.objects.create(user=self.accountant, role='accountant', branch=None)
+        organization = Organization.objects.create(name='Bank Test Org', short_name='BANK')
+        self.branch = Branch.objects.create(organization=organization, name='Bank Branch', code='BNK')
+        self.bank = ChartOfAccount.objects.create(code='BNK100', name='Bank', account_type='asset')
+        self.offset = ChartOfAccount.objects.create(code='BNK200', name='Loan Receivable', account_type='asset')
+        entry = JournalEntry.objects.create(
+            branch=self.branch, voucher_no='BNK-POSTED', entry_date=date(2026, 11, 28),
+            narration='Bank deposit', status='posted', created_by=self.accountant, posted_by=self.accountant,
+        )
+        self.journal_line = JournalLine.objects.create(
+            entry=entry, account=self.bank, debit=Decimal('500.00'), credit=Decimal('0.00'),
+        )
+        JournalLine.objects.create(
+            entry=entry, account=self.offset, debit=Decimal('0.00'), credit=Decimal('500.00'),
+        )
+        self.statement = BankStatementLine.objects.create(
+            branch=self.branch, bank_account=self.bank, transaction_date=date(2026, 11, 28),
+            external_reference='BANK-REF-1', description='Deposit', amount=Decimal('500.00'),
+            created_by=self.accountant,
+        )
+
+    def test_matches_exact_posted_bank_ledger_movement(self):
+        request = self.factory.post('/api/bank-statement-lines/1/match/', {'journal_line_id': self.journal_line.pk}, format='json')
+        force_authenticate(request, user=self.accountant)
+        response = BankStatementLineViewSet.as_view({'post': 'match'})(request, pk=self.statement.pk)
+        self.assertEqual(response.status_code, 200)
+        self.statement.refresh_from_db()
+        self.assertEqual(self.statement.matched_journal_line_id, self.journal_line.pk)
+        self.assertEqual(self.statement.matched_by_id, self.accountant.pk)
+
+    def test_rejects_amount_mismatch(self):
+        self.statement.amount = Decimal('499.00')
+        self.statement.save(update_fields=['amount'])
+        request = self.factory.post('/api/bank-statement-lines/1/match/', {'journal_line_id': self.journal_line.pk}, format='json')
+        force_authenticate(request, user=self.accountant)
+        response = BankStatementLineViewSet.as_view({'post': 'match'})(request, pk=self.statement.pk)
+        self.assertEqual(response.status_code, 400)
+        self.statement.refresh_from_db()
+        self.assertIsNone(self.statement.matched_journal_line_id)
