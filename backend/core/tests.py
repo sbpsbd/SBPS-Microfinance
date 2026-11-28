@@ -236,7 +236,7 @@ class MRAReportingAPITests(TestCase):
 
 
 from .models import BankStatementLine
-from .views import BankStatementLineViewSet, BankReconciliationSummaryView
+from .views import BankStatementLineViewSet, BankReconciliationReportView
 
 
 class BankReconciliationTests(TestCase):
@@ -276,7 +276,7 @@ class BankReconciliationTests(TestCase):
     def test_reconciliation_summary_reports_unmatched_statement_and_gl(self):
         request = self.factory.get('/api/reports/bank-reconciliation/?date_from=2026-11-01&date_to=2026-11-30')
         force_authenticate(request, user=self.accountant)
-        response = BankReconciliationSummaryView.as_view()(request)
+        response = BankReconciliationReportView.as_view()(request)
         self.assertEqual(response.status_code, 200)
         account = next(item for item in response.data['bank_accounts'] if item['bank_account_id'] == self.bank.pk)
         self.assertEqual(account['statement_line_count'], 1)
