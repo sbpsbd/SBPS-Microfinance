@@ -165,8 +165,20 @@ class JournalEntrySerializer(serializers.ModelSerializer):
     lines = JournalLineSerializer(many=True)
     class Meta:
         model = JournalEntry
-        fields = ['id','voucher_no','entry_date','narration','status','created_by','posted_by','posted_at','created_at','lines']
+        branch_name = serializers.CharField(source='branch.name', read_only=True)
+    fields = ['id','branch','branch_name','voucher_no','entry_date','narration','status','created_by','posted_by','posted_at','created_at','lines']
         read_only_fields = ['status','created_by','posted_by','posted_at','created_at']
+    def validate(self, attrs):
+        user = self.context['request'].user
+        profile = getattr(user, 'staffprofile', None)
+        branch = attrs.get('branch', getattr(self.instance, 'branch', None))
+        if profile and profile.branch_id:
+            if branch and branch.id != profile.branch_id:
+                raise serializers.ValidationError({'branch': 'You cannot create or move a journal outside your assigned branch.'})
+            attrs['branch'] = profile.branch
+        elif branch is None and not user.is_superuser:
+            raise serializers.ValidationError({'branch': 'Select a branch for this journal entry.'})
+        return attrs
     def create(self, validated_data):
         lines_data = validated_data.pop('lines')
         entry = JournalEntry.objects.create(created_by=self.context['request'].user, **validated_data)
