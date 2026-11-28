@@ -15,8 +15,8 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal, RecoveryFollowUp, LoanRescheduleRequest
-from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer, RecoveryFollowUpSerializer, LoanRescheduleCreateSerializer, LoanRescheduleRequestSerializer
+from .models import Organization, Branch, StaffProfile, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalLine, BankStatementLine, Designation, Investor, LoanPurpose, Holiday, ProcessConfig, ApprovalCeiling, ProductMapping, AccountMapping, ApplicationSetting, FamilyGraceRule, WorkingAreaLog, MemberGroup, MemberCategory, MemberDetail, MemberPassbookStock, MemberPassbook, MemberOpeningBalanceBatch, MemberOpeningBalanceLine, LoanAdvanceReceipt, LoanAdvanceAdjustment, LoanRebate, LoanRebateAllocation, LoanWriteOff, LoanWriteOffAllocation, TransactionReversal, RecoveryFollowUp, LoanRescheduleRequest, CollectionTarget
+from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer, BankStatementLineSerializer, DesignationSerializer, InvestorSerializer, LoanPurposeSerializer, HolidaySerializer, ProcessConfigSerializer, ApprovalCeilingSerializer, ProductMappingSerializer, AccountMappingSerializer, ApplicationSettingSerializer, FamilyGraceRuleSerializer, StaffProfileSerializer, WorkingAreaLogSerializer, MemberGroupSerializer, MemberCategorySerializer, MemberDetailSerializer, MemberPassbookStockSerializer, MemberPassbookSerializer, OnlyMemberInfoSerializer, MemberOpeningBalanceBatchSerializer, LoanAdvanceReceiptSerializer, LoanAdvanceApplySerializer, LoanRebateCreateSerializer, LoanWriteOffCreateSerializer, LoanRebateSerializer, LoanWriteOffSerializer, RecoveryFollowUpSerializer, LoanRescheduleCreateSerializer, LoanRescheduleRequestSerializer, CollectionTargetSerializer
 
 CENT = Decimal('0.01')
 def money(value): return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -2633,3 +2633,101 @@ class LoanRescheduleRequestViewSet(viewsets.ReadOnlyModelViewSet):
         reschedule.save(update_fields=['status','rejected_by','rejected_at','rejection_reason'])
         record_audit(request.user,'loan.reschedule_rejected',reschedule,{'reason':reschedule.rejection_reason})
         return Response(self.get_serializer(reschedule).data)
+
+
+
+class CollectionTargetViewSet(viewsets.ModelViewSet):
+    queryset = CollectionTarget.objects.select_related('branch','officer','created_by').all()
+    serializer_class = CollectionTargetSerializer
+    permission_classes = [SBPSPermission]
+    http_method_names = ['get','post','put','patch','head','options']
+    filterset_fields = ['branch','officer','period_start','period_end']
+    def get_queryset(self):
+        qs = super().get_queryset()
+        allowed = staff_branch(self.request.user)
+        if allowed is False:
+            return qs.none()
+        if allowed is not None:
+            qs = qs.filter(branch_id=allowed)
+        requested = self.request.query_params.get('branch_id')
+        if requested:
+            qs = qs.filter(branch_id=requested)
+        return qs
+    def perform_create(self, serializer):
+        item = serializer.save(created_by=self.request.user)
+        record_audit(self.request.user,'collection.target_created',item,{'branch_id':item.branch_id,'officer_id':item.officer_id,'period_start':item.period_start.isoformat(),'period_end':item.period_end.isoformat()})
+    def perform_update(self, serializer):
+        item = serializer.save()
+        record_audit(self.request.user,'collection.target_updated',item,{'branch_id':item.branch_id,'officer_id':item.officer_id})
+
+
+class RecoveryPerformanceReportView(APIView):
+    permission_classes = [SBPSPermission]
+    def get(self, request):
+        date_from,date_to = report_dates(request)
+        branch_id = report_branch_id(request)
+        officer_id = request.query_params.get('officer_id')
+        profiles = StaffProfile.objects.filter(is_active=True,employment_status='active').select_related('user','branch')
+        if branch_id is not None:
+            profiles = profiles.filter(branch_id=branch_id)
+        if officer_id:
+            profiles = profiles.filter(user_id=officer_id)
+        officers = {p.user_id:p for p in profiles}
+        repayments = Repayment.objects.filter(received_on__range=(date_from,date_to),loan__application__member__branch_id__in=[p.branch_id for p in profiles if p.branch_id is not None]).values('received_by_id').annotate(total=Sum('amount'),count=Count('id'))
+        savings = SavingsTransaction.objects.filter(transaction_date__range=(date_from,date_to),transaction_type='deposit',account__member__branch_id__in=[p.branch_id for p in profiles if p.branch_id is not None]).values('received_by_id').annotate(total=Sum('amount'),count=Count('id'))
+        # Organization-wide users are included only when the caller has organization-wide reporting access.
+        if branch_id is None and request.user.is_superuser:
+            repayments = Repayment.objects.filter(received_on__range=(date_from,date_to)).values('received_by_id').annotate(total=Sum('amount'),count=Count('id'))
+            savings = SavingsTransaction.objects.filter(transaction_date__range=(date_from,date_to),transaction_type='deposit').values('received_by_id').annotate(total=Sum('amount'),count=Count('id'))
+        repayment_totals = {x['received_by_id']:x for x in repayments}
+        savings_totals = {x['received_by_id']:x for x in savings}
+        followups = RecoveryFollowUp.objects.filter(follow_up_date__range=(date_from,date_to),officer_id__in=officers.keys())
+        followup_totals = {x['officer_id']:x for x in followups.values('officer_id').annotate(count=Count('id'),promises=Count('id',filter=Q(outcome='promise_to_pay')),promise_amount=Sum('promise_amount'))}
+        targets = CollectionTarget.objects.filter(period_start__lte=date_to,period_end__gte=date_from)
+        if branch_id is not None:
+            targets = targets.filter(branch_id=branch_id)
+        if officer_id:
+            targets = targets.filter(officer_id=officer_id)
+        target_by_officer = {}
+        for target in targets.select_related('branch','officer'):
+            row = target_by_officer.setdefault(target.officer_id,{'loan_target':Decimal('0.00'),'savings_target':Decimal('0.00'),'visit_target':0,'target_periods':[]})
+            row['loan_target'] += target.loan_collection_target
+            row['savings_target'] += target.savings_collection_target
+            row['visit_target'] += target.member_visit_target
+            row['target_periods'].append({'branch_id':target.branch_id,'period_start':target.period_start,'period_end':target.period_end})
+        rows=[]
+        all_ids=set(officers)|set(target_by_officer)|set(repayment_totals)|set(savings_totals)|set(followup_totals)
+        for uid in sorted(all_ids):
+            profile=officers.get(uid)
+            loan_actual=repayment_totals.get(uid,{}).get('total') or Decimal('0.00')
+            savings_actual=savings_totals.get(uid,{}).get('total') or Decimal('0.00')
+            follow=followup_totals.get(uid,{})
+            target=target_by_officer.get(uid,{})
+            loan_target=target.get('loan_target',Decimal('0.00'))
+            savings_target=target.get('savings_target',Decimal('0.00'))
+            visit_target=target.get('visit_target',0)
+            rows.append({
+                'officer_id':uid,'officer_name':profile.user.get_full_name() or profile.user.get_username() if profile else get_user_model().objects.get(pk=uid).get_username(),
+                'branch_id':profile.branch_id if profile else None,'branch_name':profile.branch.name if profile and profile.branch else None,
+                'loan_collection_target':loan_target,'loan_collection_actual':loan_actual,
+                'loan_target_achievement_percent':(loan_actual*Decimal('100')/loan_target).quantize(Decimal('0.01')) if loan_target else None,
+                'savings_collection_target':savings_target,'savings_collection_actual':savings_actual,
+                'savings_target_achievement_percent':(savings_actual*Decimal('100')/savings_target).quantize(Decimal('0.01')) if savings_target else None,
+                'member_visit_target':visit_target,'member_visits_completed':follow.get('count',0),
+                'payment_promises':follow.get('promises',0),'promised_amount':follow.get('promise_amount') or Decimal('0.00'),
+                'loan_receipt_count':repayment_totals.get(uid,{}).get('count',0),'savings_deposit_count':savings_totals.get(uid,{}).get('count',0),
+                'target_periods':target.get('target_periods',[]),
+            })
+        overdue = Installment.objects.filter(due_date__lte=date_to,loan__status='active')
+        if branch_id is not None:
+            overdue=overdue.filter(loan__application__member__branch_id=branch_id)
+        overdue=overdue.exclude(status='paid')
+        overdue_amount=Decimal('0.00'); overdue_loans=set(); overdue_members=set(); ageing={'1_30':Decimal('0.00'),'31_60':Decimal('0.00'),'61_90':Decimal('0.00'),'over_90':Decimal('0.00')}
+        for inst in overdue.select_related('loan'):
+            outstanding=inst.outstanding
+            if outstanding <= 0: continue
+            overdue_amount += outstanding; overdue_loans.add(inst.loan_id); overdue_members.add(inst.loan.application.member_id)
+            days=(date_to-inst.due_date).days
+            bucket='1_30' if days <= 30 else '31_60' if days <= 60 else '61_90' if days <= 90 else 'over_90'
+            ageing[bucket]+=outstanding
+        return Response({'report':'recovery-performance','date_from':date_from,'date_to':date_to,'branch_id':branch_id,'officers':rows,'portfolio_overdue':{'loan_count':len(overdue_loans),'member_count':len(overdue_members),'outstanding_amount':overdue_amount,'ageing':ageing},'basis':'repayments and savings deposits attributed to transaction receiver; visits attributed to recorded follow-up officer; target periods included when overlapping report dates'})
