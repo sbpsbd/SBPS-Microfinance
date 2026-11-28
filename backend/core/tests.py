@@ -183,3 +183,53 @@ class FieldCollectionWorkflowTests(TestCase):
         self.sheet.save(update_fields=['status'])
         with self.assertRaises(ValidationError):
             ensure_collection_sheet_open(self.officer, self.samity, self.business_date)
+
+
+from .models import Samity, Member
+from .views import MRADataReportView
+
+
+class MRAReportingAPITests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = get_user_model().objects.create_user(username='mra-report-accountant')
+        organization = Organization.objects.create(name='MRA Test SBPS', short_name='MRAT', registration_reference='TEST-REG')
+        self.branch = Branch.objects.create(organization=organization, name='Test Branch', code='MRAT-01')
+        self.other_branch = Branch.objects.create(organization=organization, name='Other Branch', code='MRAT-02')
+        StaffProfile.objects.create(user=self.user, role='accountant', branch=self.branch)
+        self.samity = Samity.objects.create(branch=self.branch, code='MRAT-S1', name='Test Samity')
+        Member.objects.create(
+            branch=self.branch, samity=self.samity, member_no='MRAT-M1',
+            full_name='Test Member', gender='female', status='active',
+            joined_on=date(2026, 1, 1),
+        )
+        Member.objects.create(
+            branch=self.other_branch, member_no='MRAT-M2',
+            full_name='Other Branch Member', gender='male', status='active',
+        )
+
+    def get_report(self, report_key, query_string=''):
+        request = self.factory.get(f'/api/reports/mra/{report_key}/' + query_string)
+        force_authenticate(request, user=self.user)
+        return MRADataReportView.as_view()(request, report_key=report_key)
+
+    def test_data_readiness_returns_gap_inventory_and_warning(self):
+        response = self.get_report('data-readiness')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['report'], 'data-readiness')
+        self.assertGreater(response.data['available_count'], 0)
+        self.assertGreater(response.data['missing_count'], 0)
+        self.assertIn('not_an_mra_compliance_certificate', response.data['regulatory_status'])
+        self.assertTrue(response.data['warning'])
+
+    def test_operational_summary_is_branch_scoped(self):
+        response = self.get_report('operational-summary', '?date_from=2026-01-01&date_to=2026-11-28')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['organization_structure']['current_member_count'], 1)
+        female = next(item for item in response.data['gender_summary'] if item['gender'] == 'female')
+        self.assertEqual(female['current_member_count'], 1)
+        self.assertEqual(response.data['branch_id'], self.branch.pk)
+
+    def test_invalid_report_key_is_rejected(self):
+        response = self.get_report('unknown-report')
+        self.assertEqual(response.status_code, 400)
