@@ -75,3 +75,11 @@ jobs:
 
       - name: Run automated tests
         run: python manage.py test core --verbosity 2
+
+      - name: Validate production Compose configuration and build API image
+        working-directory: .
+        run: |
+          cp .env.example .env
+          docker compose --env-file .env.example -f docker-compose.production.yml config --quiet
+          docker build -t sbps-microfinance-api:ci ./backend
+          rm -f .env
