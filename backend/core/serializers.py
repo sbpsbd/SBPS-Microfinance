@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from .models import Branch, Organization, StaffProfile, Samity, Member
+from .permissions import staff_branch
 
 class BranchSerializer(serializers.ModelSerializer):
     class Meta:
@@ -7,6 +8,11 @@ class BranchSerializer(serializers.ModelSerializer):
         fields = ['id', 'organization', 'name', 'code', 'address', 'is_active']
 
 class SamitySerializer(serializers.ModelSerializer):
+    def validate_branch(self, value):
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and value.id != allowed):
+            raise serializers.ValidationError('You cannot create or move records outside your assigned branch.')
+        return value
     class Meta:
         model = Samity
         fields = ['id', 'branch', 'code', 'name', 'meeting_day', 'meeting_location', 'is_active', 'created_at']
@@ -18,6 +24,10 @@ class MemberSerializer(serializers.ModelSerializer):
         fields = ['id', 'branch', 'samity', 'member_no', 'full_name', 'guardian_name', 'phone', 'address', 'gender', 'joined_on', 'status', 'created_at']
         read_only_fields = ['created_at']
     def validate(self, attrs):
+        branch_value = attrs.get('branch', getattr(self.instance, 'branch', None))
+        allowed = staff_branch(self.context['request'].user)
+        if branch_value and (allowed is False or (allowed is not None and branch_value.id != allowed)):
+            raise serializers.ValidationError('You cannot create or move records outside your assigned branch.')
         samity = attrs.get('samity', getattr(self.instance, 'samity', None))
         branch = attrs.get('branch', getattr(self.instance, 'branch', None))
         if samity and branch and samity.branch_id != branch.id:
@@ -57,6 +67,9 @@ class LoanApplicationSerializer(serializers.ModelSerializer):
         periods = attrs.get('requested_periods', getattr(self.instance, 'requested_periods', None))
         if member and member.status != 'active':
             raise serializers.ValidationError('Only active members can apply for a loan.')
+        allowed = staff_branch(self.context['request'].user)
+        if member and (allowed is False or (allowed is not None and member.branch_id != allowed)):
+            raise serializers.ValidationError('You cannot create a loan application for another branch member.')
         if product and not product.is_active:
             raise serializers.ValidationError('This loan product is inactive.')
         if product and amount is not None and not (product.min_amount <= amount <= product.max_amount):
@@ -106,6 +119,11 @@ class SavingsTransactionSerializer(serializers.ModelSerializer):
         read_only_fields = ['received_by','created_at']
 
 class SavingsAccountSerializer(serializers.ModelSerializer):
+    def validate_member(self, value):
+        allowed = staff_branch(self.context['request'].user)
+        if allowed is False or (allowed is not None and value.branch_id != allowed):
+            raise serializers.ValidationError('You cannot open or move a savings account for another branch member.')
+        return value
     member_name = serializers.CharField(source='member.full_name', read_only=True)
     member_no = serializers.CharField(source='member.member_no', read_only=True)
     balance = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
