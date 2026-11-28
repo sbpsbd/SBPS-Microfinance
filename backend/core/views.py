@@ -13,7 +13,7 @@ from .permissions import SBPSPermission, scope_queryset
 from .audit import record_audit
 
 from .accounting import post_operational_journal
-from .models import Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsTransaction
+from .models import Organization, Branch, Samity, Member, LoanProduct, LoanApplication, LoanAccount, Installment, Repayment, RepaymentAllocation, TellerClose, AccountingSettings, FieldCollectionSheet, SavingsTransaction
 from .serializers import BranchSerializer, SamitySerializer, MemberSerializer, LoanProductSerializer, LoanApplicationSerializer, LoanAccountSerializer, RepaymentInputSerializer, TellerCloseSerializer, FieldCollectionSheetSerializer, FieldCollectionSubmitSerializer, FieldCollectionVerifySerializer
 
 CENT = Decimal('0.01')
