@@ -90,3 +90,14 @@ Opening-balance batches currently initialize **general-ledger balances only**. T
 - `GET /api/opening-balance-batches/` lists batches within the user's permitted branch scope.
 
 The batch date is unique per branch. Posted batches and their journal entries are immutable through this API. Opening balances are general-ledger only; do not use this as a member-level loan or savings import.
+
+### Member loan and savings opening balances
+
+- `POST /api/member-opening-balance-batches/` creates a draft branch-level import containing loan and savings account rows.
+- Loan rows require an approved active member, active loan product, legacy account number, original disbursement date, outstanding principal and interest, and the complete remaining installment schedule. Schedule principal/interest totals must exactly match the opening amounts.
+- Savings rows require an approved active member, active savings product, legacy account number, original opening date, and positive opening balance. Posting records the opening balance as a dated deposit transaction.
+- `POST /api/member-opening-balance-batches/{id}/submit/` validates and locks the draft for posting.
+- `POST /api/member-opening-balance-batches/{id}/post/` creates loan applications/accounts/installments and savings accounts/transactions. A different user must post the batch.
+- `POST /api/member-opening-balance-batches/{id}/reconcile/` compares branch loan principal and member savings subledger balances with the configured GL control accounts as of the batch date. Only exact matches become reconciled.
+
+This import creates **subledger records only** and deliberately does not create a GL journal. Post the corresponding branch opening balances through the general-ledger opening batch first; otherwise reconciliation will fail. Outstanding loan interest is retained in the remaining installment schedule but is not compared to the loan-receivable GL control, because the current accounting configuration does not define a separate accrued-interest receivable control account. This import does not recreate historical repayments, past savings movements, or the original complete loan history; it imports the remaining schedule and the opening savings balance as of the cut-off date.
