@@ -261,6 +261,31 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
         application.save(update_fields=['status'])
         return Response(LoanAccountSerializer(account).data, status=status.HTTP_201_CREATED)
 
+def create_source_reversal_journal(*, source_reference, voucher_no, narration, actor, branch):
+    original = JournalEntry.objects.select_for_update().filter(source_reference=source_reference).first()
+    if not original or original.status != 'posted':
+        raise ValidationError({'accounting': 'The original posted operational journal was not found.'})
+    if JournalEntry.objects.filter(reversal_of=original).exists():
+        raise ValidationError({'accounting': 'The original journal has already been reversed.'})
+    if original.created_by_id == actor.id or original.posted_by_id == actor.id:
+        raise ValidationError('Maker-checker rule: the original transaction maker cannot reverse it.')
+    lines = list(original.lines.select_related('account').all())
+    if len(lines) < 2:
+        raise ValidationError({'accounting': 'The original journal does not contain valid lines.'})
+    reversal = JournalEntry.objects.create(
+        branch=branch, voucher_no=voucher_no, source_reference=f'transaction_reversal:{source_reference}',
+        reversal_of=original, entry_date=timezone.localdate(),
+        narration=narration[:2000], status='posted', created_by=actor,
+        posted_by=actor, posted_at=timezone.now(),
+    )
+    JournalLine.objects.bulk_create([
+        JournalLine(entry=reversal, account=line.account, debit=line.credit, credit=line.debit,
+                    description=f'Reversal: {line.description or original.voucher_no}'[:255])
+        for line in lines
+    ])
+    return reversal
+
+
 class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = LoanAccount.objects.select_related('application__member','application__product').prefetch_related('installments').order_by('-created_at')
     serializer_class = LoanAccountSerializer
@@ -318,6 +343,47 @@ class LoanAccountViewSet(viewsets.ReadOnlyModelViewSet):
         )
         record_audit(request.user, 'loan.repayment_collected', repayment, {'amount': str(repayment.amount), 'loan_account': loan.account_no})
         return Response({'receipt_no':repayment.receipt_no,'loan_account':loan.account_no,'amount':repayment.amount,'received_on':repayment.received_on,'allocations':[{'installment':a.installment.number,'principal':a.principal_amount,'interest':a.interest_amount} for a in repayment.allocations.select_related('installment')]},status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reverse_repayment(self, request, pk=None):
+        loan = LoanAccount.objects.select_for_update().select_related('application__member').get(pk=self.get_object().pk)
+        repayment_id = request.data.get('repayment_id')
+        reason = str(request.data.get('reason', '')).strip()
+        if not repayment_id or not reason:
+            raise ValidationError({'detail': 'repayment_id and a non-empty reason are required.'})
+        repayment = get_object_or_404(Repayment.objects.select_for_update(), pk=repayment_id, loan=loan)
+        if hasattr(repayment, 'transaction_reversal'):
+            raise ValidationError('This repayment has already been reversed.')
+        if repayment.received_by_id == request.user.id:
+            raise ValidationError('Maker-checker rule: the original receipt creator cannot reverse it.')
+        allocations = list(repayment.allocations.select_for_update().select_related('installment'))
+        if not allocations:
+            raise ValidationError('The repayment has no installment allocations to reverse.')
+        for allocation in allocations:
+            installment = Installment.objects.select_for_update().get(pk=allocation.installment_id)
+            if installment.principal_paid < allocation.principal_amount or installment.interest_paid < allocation.interest_amount:
+                raise ValidationError('The current installment balances no longer support reversing this receipt.')
+            installment.principal_paid -= allocation.principal_amount
+            installment.interest_paid -= allocation.interest_amount
+            installment.status = 'paid' if installment.outstanding == 0 else ('partial' if installment.principal_paid or installment.interest_paid else 'pending')
+            installment.save(update_fields=['principal_paid', 'interest_paid', 'status'])
+        if loan.status == 'closed':
+            loan.status = 'active'
+            loan.save(update_fields=['status'])
+        journal = create_source_reversal_journal(
+            source_reference=f'loan_repayment:{repayment.pk}',
+            voucher_no=f'TR-RP-{repayment.pk:08d}',
+            narration=f'Reversal of loan receipt {repayment.receipt_no}: {reason}',
+            actor=request.user, branch=loan.application.member.branch,
+        )
+        reversal = TransactionReversal.objects.create(
+            repayment=repayment, reason=reason, reversed_by=request.user, reversal_journal=journal,
+        )
+        record_audit(request.user, 'loan.repayment_reversed', reversal, {
+            'repayment_id': repayment.pk, 'receipt_no': repayment.receipt_no, 'reason': reason,
+        })
+        return Response({'reversed_receipt': repayment.receipt_no, 'reversal_journal': journal.voucher_no, 'loan_status': loan.status}, status=status.HTTP_201_CREATED)
 
 
 from .models import SavingsProduct, SavingsAccount, SavingsTransaction, ChartOfAccount, JournalEntry
@@ -637,6 +703,51 @@ class SavingsAccountViewSet(viewsets.ModelViewSet):
         )
         record_audit(request.user, 'savings.transaction_created', txn, {'transaction_type': txn.transaction_type, 'amount': str(txn.amount)})
         return Response({'transaction_no':txn.transaction_no,'account_no':account.account_no,'transaction_type':txn.transaction_type,'amount':txn.amount,'balance':account.balance,'transaction_date':txn.transaction_date},status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def reverse_transaction(self, request, pk=None):
+        account = SavingsAccount.objects.select_for_update().select_related('member', 'product').get(pk=self.get_object().pk)
+        transaction_id = request.data.get('transaction_id')
+        reason = str(request.data.get('reason', '')).strip()
+        if not transaction_id or not reason:
+            raise ValidationError({'detail': 'transaction_id and a non-empty reason are required.'})
+        original = get_object_or_404(SavingsTransaction.objects.select_for_update(), pk=transaction_id, account=account)
+        if hasattr(original, 'transaction_reversal'):
+            raise ValidationError('This savings transaction has already been reversed.')
+        if original.received_by_id == request.user.id:
+            raise ValidationError('Maker-checker rule: the original transaction creator cannot reverse it.')
+        if account.status != 'active':
+            raise ValidationError('Only active savings accounts can be corrected.')
+        reverse_type = 'withdrawal' if original.transaction_type == 'deposit' else 'deposit'
+        current_balance = account.balance
+        if reverse_type == 'withdrawal':
+            if current_balance < original.amount or current_balance - original.amount < account.product.minimum_balance:
+                raise ValidationError({'balance': 'This reversal would overdraw the savings account or breach its minimum balance.'})
+        reversal_txn = SavingsTransaction.objects.create(
+            account=account, transaction_no=f'REV-SV-{original.pk:08d}',
+            transaction_type=reverse_type, amount=original.amount,
+            transaction_date=timezone.localdate(), channel=original.channel,
+            reference=f'Reversal of {original.transaction_no}', received_by=request.user,
+        )
+        journal = create_source_reversal_journal(
+            source_reference=f'savings_transaction:{original.pk}',
+            voucher_no=f'TR-SV-{original.pk:08d}',
+            narration=f'Reversal of savings transaction {original.transaction_no}: {reason}',
+            actor=request.user, branch=account.member.branch,
+        )
+        reversal = TransactionReversal.objects.create(
+            savings_transaction=original, reason=reason, reversed_by=request.user, reversal_journal=journal,
+        )
+        record_audit(request.user, 'savings.transaction_reversed', reversal, {
+            'transaction_id': original.pk, 'transaction_no': original.transaction_no,
+            'reversal_transaction_no': reversal_txn.transaction_no, 'reason': reason,
+        })
+        return Response({
+            'reversed_transaction': original.transaction_no,
+            'reversal_transaction': reversal_txn.transaction_no,
+            'reversal_journal': journal.voucher_no, 'balance': account.balance,
+        }, status=status.HTTP_201_CREATED)
 
 class ChartOfAccountViewSet(viewsets.ModelViewSet):
     queryset = ChartOfAccount.objects.select_related('parent').order_by('code')
