@@ -198,10 +198,29 @@ class ChartOfAccount(models.Model):
     is_active = models.BooleanField(default=True)
     def __str__(self): return f'{self.code} - {self.name}'
 
+class AccountingSettings(models.Model):
+    """Organization-wide ledger mapping. Configure once in Django admin before posting operations."""
+    cash_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_cash_settings')
+    bank_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_bank_settings')
+    mobile_money_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_mobile_settings')
+    loan_receivable_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_loan_settings')
+    loan_interest_income_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_interest_settings')
+    member_savings_liability_account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='accounting_savings_settings')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return 'SBPS accounting configuration'
+
+
 class JournalEntry(models.Model):
     STATUSES = [('draft','Draft'),('posted','Posted')]
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='journal_entries', null=True, blank=True)
     voucher_no = models.CharField(max_length=60, unique=True)
+    source_reference = models.CharField(max_length=120, unique=True, null=True, blank=True)
     entry_date = models.DateField()
     narration = models.TextField()
     status = models.CharField(max_length=10, choices=STATUSES, default='draft')
