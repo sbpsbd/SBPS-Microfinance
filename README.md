@@ -27,3 +27,21 @@ Never commit passwords, API keys, NID data, member records, or live financial in
 ## Initial setup
 
 See `docs/ROADMAP.md` and `deployment/README-WINDOWS.md` for the implementation plan and Windows setup notes.
+
+## Run the web preview
+
+```powershell
+cd web
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite. This preview is a branded frontend shell; it is not yet connected to the API.
+
+## Android preview
+
+See `android/README.md` for the Expo development steps.
+
+## Current limitations
+
+The current commit provides the project scaffold and introductory UI only. It does not yet implement real member registration, loan accounting, collections, savings transactions, production authentication, branch-level authorization, offline synchronization, or regulatory reports. Do not enter real member identities or financial transactions.
