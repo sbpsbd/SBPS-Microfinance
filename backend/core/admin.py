@@ -273,3 +273,22 @@ class MemberPassbookAdmin(admin.ModelAdmin):
     list_filter = ('status', 'issued_on')
     search_fields = ('member__member_no', 'member__full_name', 'stock__stock_reference')
     readonly_fields = ('issued_by', 'created_at')
+
+
+from .models import OpeningBalanceBatch, OpeningBalanceLine
+
+class OpeningBalanceLineInline(admin.TabularInline):
+    model = OpeningBalanceLine
+    extra = 0
+    readonly_fields = ('account', 'debit', 'credit', 'description')
+
+@admin.register(OpeningBalanceBatch)
+class OpeningBalanceBatchAdmin(admin.ModelAdmin):
+    list_display = ('reference', 'branch', 'as_of_date', 'status', 'created_by', 'posted_by', 'journal_entry')
+    list_filter = ('branch', 'status', 'as_of_date')
+    search_fields = ('reference', 'branch__code', 'branch__name')
+    readonly_fields = ('status', 'created_by', 'submitted_by', 'submitted_at', 'posted_by', 'posted_at', 'journal_entry', 'created_at')
+    inlines = [OpeningBalanceLineInline]
+    def has_add_permission(self, request): return False
+    def has_change_permission(self, request, obj=None): return False
+    def has_delete_permission(self, request, obj=None): return False
