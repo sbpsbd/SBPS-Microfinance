@@ -10,6 +10,7 @@ EXPECTED_TYPES = {
     'cash_account': 'asset',
     'bank_account': 'asset',
     'mobile_money_account': 'asset',
+    'other_receipts_account': 'asset',
     'loan_receivable_account': 'asset',
     'loan_interest_income_account': 'income',
     'member_savings_liability_account': 'liability',
