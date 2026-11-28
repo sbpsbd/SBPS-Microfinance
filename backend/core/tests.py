@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -6,7 +6,7 @@ from django.test import TestCase
 from rest_framework.exceptions import ValidationError
 
 from .accounting import post_operational_journal
-from .models import AccountingSettings, Branch, ChartOfAccount, JournalEntry, Organization
+from .models import AccountingSettings, Branch, ChartOfAccount, JournalEntry, Organization, Member
 
 
 class OperationalAccountingTests(TestCase):
@@ -845,7 +845,7 @@ class LoanAdvanceWorkflowTests(TestCase):
         organization = Organization.objects.create(name='Advance Test', short_name='ADV')
         self.branch = Branch.objects.create(organization=organization, name='Advance Branch', code='ADV')
         StaffProfile.objects.create(user=self.user, role='admin', branch=None)
-        self.member = __import__('core.models', fromlist=['Member']).Member.objects.create(
+        self.member = Member.objects.create(
             branch=self.branch, member_no='ADV-M1', full_name='Advance Member',
             status='active', approval_status='approved',
         )
@@ -860,14 +860,14 @@ class LoanAdvanceWorkflowTests(TestCase):
         self.loan_account = LoanAccount.objects.create(
             application=application, account_no='ADV-LA-001',
             principal_amount=Decimal('1000.00'), total_interest=Decimal('100.00'),
-            disbursed_on=timezone.localdate() - timezone.timedelta(days=7),
+            disbursed_on=timezone.localdate() - timedelta(days=7),
         )
         Installment.objects.create(
             loan=self.loan_account, number=1, due_date=timezone.localdate() + timezone.timedelta(days=7),
             principal_due=Decimal('500.00'), interest_due=Decimal('50.00'),
         )
         Installment.objects.create(
-            loan=self.loan_account, number=2, due_date=timezone.localdate() + timezone.timedelta(days=14),
+            loan=self.loan_account, number=2, due_date=timezone.localdate() + timedelta(days=14),
             principal_due=Decimal('500.00'), interest_due=Decimal('50.00'),
         )
         cash = ChartOfAccount.objects.create(code='ADV-CASH', name='Advance Cash', account_type='asset')
@@ -911,7 +911,7 @@ class LoanAdvanceWorkflowTests(TestCase):
         self.assertEqual(receipt.adjustments.count(), 1)
         self.assertEqual(JournalEntry.objects.filter(source_reference__startswith=f'loan_advance_apply:{receipt.pk}:').count(), 1)
 
-    def test_advance_cannot_be_applied_twice_or_to_past_installments(self):
+    def test_advance_cannot_be_applied_above_unapplied_balance(self):
         today = timezone.localdate()
         receipt = LoanAdvanceReceipt.objects.create(
             loan=self.loan_account, receipt_no='ADV-R-002', amount=Decimal('40.00'),
