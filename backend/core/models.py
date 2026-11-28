@@ -912,3 +912,72 @@ class LoanProvisionLine(models.Model):
         constraints = [models.UniqueConstraint(fields=['run','loan'], name='unique_provision_run_loan')]
         ordering = ['-days_past_due','account_no']
     def __str__(self): return f'{self.account_no} - {self.provision_amount}'
+
+
+class LoanInsuranceProduct(models.Model):
+    """Configurable cover offered to borrowers; no insurer integration or automatic premium posting."""
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=160)
+    provider_name = models.CharField(max_length=160)
+    coverage_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    premium_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    description = models.TextField(blank=True)
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['name']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(coverage_amount__gt=0), name='insurance_coverage_positive'),
+            models.CheckConstraint(condition=models.Q(premium_amount__gte=0), name='insurance_premium_nonnegative'),
+        ]
+    def __str__(self): return f'{self.code} - {self.name}'
+
+
+class LoanInsuranceEnrollment(models.Model):
+    STATUSES = [('active','Active'),('cancelled','Cancelled'),('expired','Expired')]
+    loan = models.OneToOneField(LoanAccount, on_delete=models.PROTECT, related_name='insurance_enrollment')
+    product = models.ForeignKey(LoanInsuranceProduct, on_delete=models.PROTECT, related_name='enrollments')
+    policy_number = models.CharField(max_length=80, unique=True)
+    coverage_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    premium_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    start_date = models.DateField()
+    end_date = models.DateField()
+    status = models.CharField(max_length=12, choices=STATUSES, default='active')
+    notes = models.TextField(blank=True)
+    enrolled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    enrolled_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-start_date','-id']
+        constraints = [models.CheckConstraint(condition=models.Q(coverage_amount__gt=0), name='insurance_enrollment_coverage_positive')]
+    def __str__(self): return self.policy_number
+
+
+class LoanInsuranceClaim(models.Model):
+    TYPES = [('death','Death'),('disability','Disability'),('medical','Medical'),('other','Other')]
+    STATUSES = [('submitted','Submitted'),('approved','Approved'),('rejected','Rejected'),('paid','Paid')]
+    enrollment = models.ForeignKey(LoanInsuranceEnrollment, on_delete=models.PROTECT, related_name='claims')
+    reference = models.CharField(max_length=80, unique=True)
+    claim_type = models.CharField(max_length=16, choices=TYPES)
+    incident_date = models.DateField()
+    claim_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    approved_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    paid_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    status = models.CharField(max_length=12, choices=STATUSES, default='submitted')
+    description = models.TextField()
+    evidence_reference = models.CharField(max_length=180, blank=True, help_text='Reference to securely stored evidence; do not place sensitive documents here.')
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='insurance_claims_submitted')
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='insurance_claims_reviewed')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    paid_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='insurance_claims_paid')
+    paid_at = models.DateTimeField(null=True, blank=True)
+    payment_reference = models.CharField(max_length=100, blank=True)
+    class Meta:
+        ordering = ['-submitted_at']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(claim_amount__gt=0), name='insurance_claim_amount_positive'),
+            models.CheckConstraint(condition=models.Q(paid_amount__gte=0), name='insurance_claim_paid_nonnegative'),
+        ]
+    def __str__(self): return self.reference
