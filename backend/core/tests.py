@@ -568,3 +568,101 @@ class OpeningBalanceBatchAPITests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         duplicate = self.create_batch()
         self.assertEqual(duplicate.status_code, 400)
+
+
+from django.utils import timezone
+from .models import Member, LoanProduct, SavingsProduct, LoanAccount, SavingsAccount, Installment, SavingsTransaction, MemberOpeningBalanceBatch, JournalEntry
+from .views import MemberOpeningBalanceBatchViewSet
+
+class MemberOpeningBalanceAPITests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.organization = Organization.objects.create(name='Member Opening Test', short_name='MOBT')
+        self.branch = Branch.objects.create(organization=self.organization, name='Opening Branch', code='MOBT')
+        self.maker = get_user_model().objects.create_user(username='member-opening-maker')
+        StaffProfile.objects.create(user=self.maker, role='accountant', branch=self.branch)
+        self.checker = get_user_model().objects.create_user(username='member-opening-checker')
+        StaffProfile.objects.create(user=self.checker, role='accountant', branch=self.branch)
+        self.member = Member.objects.create(branch=self.branch, member_no='MOB-001', full_name='Approved Member', status='active', approval_status='approved')
+        self.loan_product = LoanProduct.objects.create(name='Opening Loan', code='MOB-LN', annual_interest_rate=12, max_amount=100000, min_periods=1, max_periods=100)
+        self.savings_product = SavingsProduct.objects.create(name='Opening Savings', code='MOB-SV')
+        self.loan_gl = ChartOfAccount.objects.create(code='MOB-1200', name='Loan receivable', account_type='asset')
+        self.savings_gl = ChartOfAccount.objects.create(code='MOB-2100', name='Member savings liability', account_type='liability')
+        self.cash = ChartOfAccount.objects.create(code='MOB-1000', name='Cash', account_type='asset')
+        self.mobile = ChartOfAccount.objects.create(code='MOB-1010', name='Mobile', account_type='asset')
+        self.income = ChartOfAccount.objects.create(code='MOB-4000', name='Interest income', account_type='income')
+        self.equity = ChartOfAccount.objects.create(code='MOB-3000', name='Opening equity', account_type='equity')
+        AccountingSettings.objects.create(cash_account=self.cash, bank_account=self.cash, mobile_money_account=self.mobile, other_receipts_account=self.mobile, loan_receivable_account=self.loan_gl, loan_interest_income_account=self.income, member_savings_liability_account=self.savings_gl)
+
+    def create_batch(self):
+        payload = {
+            'branch': self.branch.pk, 'as_of_date': '2026-06-30', 'reference': 'MOB-OPEN-2026',
+            'narration': 'Member opening balances', 'lines': [
+                {'account_type': 'loan', 'member': self.member.pk, 'account_no': 'LEGACY-LN-001', 'loan_product': self.loan_product.pk, 'disbursed_on': '2026-01-01', 'principal_outstanding': '1000.00', 'interest_outstanding': '50.00', 'schedule': [
+                    {'due_date': '2026-07-07', 'principal_due': '500.00', 'interest_due': '25.00'},
+                    {'due_date': '2026-07-14', 'principal_due': '500.00', 'interest_due': '25.00'},
+                ]},
+                {'account_type': 'savings', 'member': self.member.pk, 'account_no': 'LEGACY-SV-001', 'savings_product': self.savings_product.pk, 'opened_on': '2025-01-01', 'savings_balance': '500.00'},
+            ]
+        }
+        request = self.factory.post('/api/member-opening-balance-batches/', payload, format='json')
+        force_authenticate(request, user=self.maker)
+        return MemberOpeningBalanceBatchViewSet.as_view({'post': 'create'})(request)
+
+    def test_import_creates_real_subledger_accounts_and_reconciles_to_gl(self):
+        response = self.create_batch()
+        self.assertEqual(response.status_code, 201, response.data)
+        batch_id = response.data['id']
+        request = self.factory.post(f'/api/member-opening-balance-batches/{batch_id}/submit/')
+        force_authenticate(request, user=self.maker)
+        response = MemberOpeningBalanceBatchViewSet.as_view({'post': 'submit'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 200, response.data)
+        request = self.factory.post(f'/api/member-opening-balance-batches/{batch_id}/post/')
+        force_authenticate(request, user=self.checker)
+        response = MemberOpeningBalanceBatchViewSet.as_view({'post': 'post'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 200, response.data)
+        loan = LoanAccount.objects.get(account_no='LEGACY-LN-001')
+        self.assertEqual(loan.installments.count(), 2)
+        self.assertEqual(loan.principal_amount, Decimal('1000.00'))
+        savings = SavingsAccount.objects.get(account_no='LEGACY-SV-001')
+        self.assertEqual(savings.balance, Decimal('500.00'))
+        self.assertEqual(SavingsTransaction.objects.filter(account=savings, transaction_type='deposit').count(), 1)
+        for voucher, debit_account, credit_account, amount in [
+            ('MOB-GL-LN', self.loan_gl, self.equity, Decimal('1000.00')),
+            ('MOB-GL-SV', self.equity, self.savings_gl, Decimal('500.00')),
+        ]:
+            entry = JournalEntry.objects.create(branch=self.branch, voucher_no=voucher, entry_date=date(2026, 6, 30), narration='GL opening control', status='posted', created_by=self.checker, posted_by=self.checker, posted_at=timezone.now())
+            JournalLine.objects.create(entry=entry, account=debit_account, debit=amount, credit=0)
+            JournalLine.objects.create(entry=entry, account=credit_account, debit=0, credit=amount)
+        request = self.factory.post(f'/api/member-opening-balance-batches/{batch_id}/reconcile/')
+        force_authenticate(request, user=self.checker)
+        response = MemberOpeningBalanceBatchViewSet.as_view({'post': 'reconcile'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(MemberOpeningBalanceBatch.objects.get(pk=batch_id).status, 'reconciled')
+        self.assertEqual(response.data['reconciliation']['loan_difference'], '0.00')
+        self.assertEqual(response.data['reconciliation']['savings_difference'], '0.00')
+
+    def test_creator_cannot_post_own_member_opening_batch(self):
+        response = self.create_batch()
+        self.assertEqual(response.status_code, 201, response.data)
+        batch_id = response.data['id']
+        request = self.factory.post(f'/api/member-opening-balance-batches/{batch_id}/submit/')
+        force_authenticate(request, user=self.maker)
+        response = MemberOpeningBalanceBatchViewSet.as_view({'post': 'submit'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 200, response.data)
+        request = self.factory.post(f'/api/member-opening-balance-batches/{batch_id}/post/')
+        force_authenticate(request, user=self.maker)
+        response = MemberOpeningBalanceBatchViewSet.as_view({'post': 'post'})(request, pk=batch_id)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(LoanAccount.objects.filter(account_no='LEGACY-LN-001').exists())
+
+    def test_loan_schedule_totals_must_match_opening_outstanding(self):
+        payload = {
+            'branch': self.branch.pk, 'as_of_date': '2026-06-30', 'reference': 'MOB-BAD-2026',
+            'lines': [{'account_type': 'loan', 'member': self.member.pk, 'account_no': 'LEGACY-LN-BAD', 'loan_product': self.loan_product.pk, 'disbursed_on': '2026-01-01', 'principal_outstanding': '1000.00', 'interest_outstanding': '50.00', 'schedule': [{'due_date': '2026-07-07', 'principal_due': '900.00', 'interest_due': '50.00'}]}]
+        }
+        request = self.factory.post('/api/member-opening-balance-batches/', payload, format='json')
+        force_authenticate(request, user=self.maker)
+        response = MemberOpeningBalanceBatchViewSet.as_view({'post': 'create'})(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(MemberOpeningBalanceBatch.objects.filter(reference='MOB-BAD-2026').exists())
