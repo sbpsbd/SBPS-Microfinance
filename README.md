@@ -4,7 +4,7 @@
 
 ## Project status
 
-This is an active development project, not a production-ready financial system. Backend modules and preliminary reporting endpoints have been added, but the database migration and CI workflow still need to be generated/run and the results reviewed. Use synthetic test data only; do not enter real member identities, NID details, or live financial transactions.
+This is an active development project, not a production-ready financial system. Backend modules and preliminary reporting endpoints have been added, and every new schema migration and CI run must be reviewed before deployment. Use synthetic test data only; do not enter real member identities, NID details, or live financial transactions.
 
 ## Architecture
 
@@ -17,7 +17,7 @@ This is an active development project, not a production-ready financial system. 
 
 ## Backend modules currently in development
 
-- Organization and office/branch management, Samity and branch-wise Samity views, employee directory, working-area logs, and member records
+- Organization and office/branch management, Samity and branch-wise Samity views, employee directory, working-area logs, member groups/categories, member registration and maker-checker approval, detailed member/KYC profiles, passbook stock/issue registers, and limited member information lookup
 - Loan products, applications, approval/rejection, disbursement, installments, and repayments
 - Savings products, accounts, and transactions
 - Chart of accounts, journal entries, operational journal posting, and financial reports
@@ -27,7 +27,7 @@ This is an active development project, not a production-ready financial system. 
 - Bank statement capture, one-to-one matching against posted GL lines, and reconciliation summary reports
 - Preliminary operational, PKSF-style, and MRA-oriented report extracts
 
-Office modules reuse canonical Branch and Samity records, add employee profile metadata to StaffProfile, and provide employee-submitted/reviewer-approved working-area logs. Setup masters currently provide audited, role-protected CRUD APIs and Django Admin maintenance. Approval ceilings, process/time rules, product/account mappings, and family grace rules are stored as configuration but are not yet enforced by all transaction workflows. Investor records do not yet create investment receipts or liabilities; application settings do not yet control every frontend behavior. The web and Android clients are not yet connected to these APIs. These features require full runtime testing, accounting reconciliation, security review, and regulatory validation. Preliminary report extracts are not official MRA/PKSF submissions or compliance certificates.
+Office modules reuse canonical Branch and Samity records, add employee profile metadata to StaffProfile, and provide employee-submitted/reviewer-approved working-area logs. Member registration is pending until a different admin/manager approves it; loan applications and savings-account opening require approved members. Passbook issue is limited to approved members and stock serial ranges. Member details currently store KYC metadata and a photo URL; secure document/image upload and encrypted identity-document storage are not implemented. Setup masters currently provide audited, role-protected CRUD APIs and Django Admin maintenance. Approval ceilings, process/time rules, product/account mappings, and family grace rules are stored as configuration but are not yet enforced by all transaction workflows. Investor records do not yet create investment receipts or liabilities; application settings do not yet control every frontend behavior. The web and Android clients are not yet connected to these APIs. These features require full runtime testing, accounting reconciliation, security review, and regulatory validation. Preliminary report extracts are not official MRA/PKSF submissions or compliance certificates.
 
 ## Local setup (Windows / Docker Desktop)
 
