@@ -969,3 +969,164 @@ class ReportCatalogView(APIView):
                 'head-office-consolidation', 'pdf-excel-export',
             ],
         })
+
+
+class PKSFDataReportView(APIView):
+    """Preliminary PKSF POMIS data extracts. Not a regulator-certified submission template."""
+    permission_classes = [SBPSPermission]
+
+    def get(self, request, report_key):
+        date_from, date_to = report_dates(request)
+        branch_id = report_branch_id(request)
+        genders = ('male', 'female', 'other')
+
+        members = Member.objects.all()
+        if branch_id is not None:
+            members = members.filter(branch_id=branch_id)
+        loans = LoanAccount.objects.select_related('application__member', 'application__product').prefetch_related('installments', 'repayments')
+        savings = SavingsAccount.objects.select_related('member', 'product').prefetch_related('transactions')
+        if branch_id is not None:
+            loans = loans.filter(application__member__branch_id=branch_id)
+            savings = savings.filter(member__branch_id=branch_id)
+
+        def zero():
+            return Decimal('0.00')
+
+        if report_key == 'pomis-1':
+            rows = []
+            for gender in genders:
+                gender_members = members.filter(gender=gender)
+                gender_savings = savings.filter(member__gender=gender, opened_on__lte=date_to)
+                opening = zero()
+                collected = zero()
+                withdrawn = zero()
+                interest = zero()
+                depositors = set()
+                withdrawal_members = set()
+                for account in gender_savings:
+                    prior = account.transactions.filter(transaction_date__lt=date_from)
+                    current = account.transactions.filter(transaction_date__gte=date_from, transaction_date__lte=date_to)
+                    opening += sum((x.amount if x.transaction_type in ('deposit', 'interest') else -x.amount for x in prior), zero())
+                    for txn in current:
+                        if txn.transaction_type == 'deposit':
+                            collected += txn.amount
+                            depositors.add(account.member_id)
+                        elif txn.transaction_type == 'withdrawal':
+                            withdrawn += txn.amount
+                            withdrawal_members.add(account.member_id)
+                        elif txn.transaction_type == 'interest':
+                            interest += txn.amount
+                rows.append({
+                    'gender': gender,
+                    'members_as_of_period_end': gender_members.filter(joined_on__isnull=True).count() + gender_members.filter(joined_on__lte=date_to).count(),
+                    'savings_accounts_as_of_period_end': gender_savings.count(),
+                    'opening_savings_balance': opening,
+                    'period_savings_collection': collected,
+                    'period_savings_withdrawal': withdrawn,
+                    'period_savings_interest': interest,
+                    'closing_savings_balance': opening + collected + interest - withdrawn,
+                    'period_savers_count': len(depositors),
+                    'period_withdrawal_members_count': len(withdrawal_members),
+                })
+            return Response({
+                'report': report_key, 'standard': 'PKSF POMIS preliminary data extract',
+                'date_from': date_from, 'date_to': date_to, 'branch_id': branch_id,
+                'rows': rows,
+                'limitations': [
+                    'Regular, voluntary and other savings are combined because savings products do not yet carry an approved POMIS savings-category mapping.',
+                    'Member counts are based on current member records and joined_on; historical admission/cancellation/transfer events are not yet stored.',
+                    'Validate the official PKSF form version and indicator definitions before submission.',
+                ],
+            })
+
+        if report_key == 'pomis-2':
+            rows = []
+            for gender in genders:
+                gender_loans = loans.filter(application__member__gender=gender, disbursed_on__lte=date_to)
+                disbursed = gender_loans.filter(disbursed_on__range=(date_from, date_to))
+                period_repayments = Repayment.objects.filter(
+                    loan__in=gender_loans, received_on__range=(date_from, date_to)
+                )
+                principal_recovered = RepaymentAllocation.objects.filter(
+                    repayment__in=period_repayments
+                ).aggregate(total=Sum('principal_amount'))['total'] or zero()
+                interest_recovered = RepaymentAllocation.objects.filter(
+                    repayment__in=period_repayments
+                ).aggregate(total=Sum('interest_amount'))['total'] or zero()
+                cumulative_principal_due = zero()
+                cumulative_principal_paid = zero()
+                cumulative_interest_due = zero()
+                cumulative_interest_paid = zero()
+                active_borrowers = set()
+                for loan in gender_loans:
+                    schedule = list(loan.installments.all())
+                    p_due = sum((x.principal_due for x in schedule), zero())
+                    p_paid = sum((x.principal_paid for x in schedule), zero())
+                    i_due = sum((x.interest_due for x in schedule), zero())
+                    i_paid = sum((x.interest_paid for x in schedule), zero())
+                    cumulative_principal_due += p_due
+                    cumulative_principal_paid += p_paid
+                    cumulative_interest_due += i_due
+                    cumulative_interest_paid += i_paid
+                    if p_due + i_due - p_paid - i_paid > 0:
+                        active_borrowers.add(loan.application.member_id)
+                rows.append({
+                    'gender': gender,
+                    'period_disbursement_count': disbursed.count(),
+                    'period_disbursement_amount': sum((x.principal_amount for x in disbursed), zero()),
+                    'period_repayment_amount': period_repayments.aggregate(total=Sum('amount'))['total'] or zero(),
+                    'period_principal_recovered': principal_recovered,
+                    'period_interest_recovered': interest_recovered,
+                    'borrowers_with_outstanding_balance_as_of_period_end': len(active_borrowers),
+                    'principal_outstanding_as_of_period_end': cumulative_principal_due - cumulative_principal_paid,
+                    'interest_outstanding_as_of_period_end': cumulative_interest_due - cumulative_interest_paid,
+                    'total_outstanding_as_of_period_end': cumulative_principal_due - cumulative_principal_paid + cumulative_interest_due - cumulative_interest_paid,
+                })
+            return Response({
+                'report': report_key, 'standard': 'PKSF POMIS preliminary data extract',
+                'date_from': date_from, 'date_to': date_to, 'branch_id': branch_id,
+                'rows': rows,
+                'limitations': [
+                    'Disbursement count is loan-account count; cumulative loan-cycle and borrower indicators may differ in the official template.',
+                    'No write-off, rebate, rescheduling or transfer event models exist yet.',
+                    'Loan portfolio balance is derived from installment schedules and allocations, not an independent loan subledger snapshot.',
+                    'Validate the official PKSF form version and indicator definitions before submission.',
+                ],
+            })
+
+        if report_key == 'pomis-3':
+            bucket_names = ('1_30_days', '31_60_days', '61_90_days', 'over_90_days')
+            rows = []
+            for gender in genders:
+                bucket = {name: {'installment_count': 0, 'borrower_ids': set(), 'principal_overdue': zero(), 'interest_overdue': zero()} for name in bucket_names}
+                for loan in loans.filter(application__member__gender=gender, disbursed_on__lte=date_to):
+                    for inst in loan.installments.filter(due_date__lt=date_to + timedelta(days=1)).exclude(status='paid'):
+                        days_late = (date_to - inst.due_date).days
+                        if days_late <= 0:
+                            continue
+                        key = '1_30_days' if days_late <= 30 else '31_60_days' if days_late <= 60 else '61_90_days' if days_late <= 90 else 'over_90_days'
+                        bucket[key]['installment_count'] += 1
+                        bucket[key]['borrower_ids'].add(loan.application.member_id)
+                        bucket[key]['principal_overdue'] += inst.principal_due - inst.principal_paid
+                        bucket[key]['interest_overdue'] += inst.interest_due - inst.interest_paid
+                result = {'gender': gender}
+                for name, values in bucket.items():
+                    result[name] = {
+                        'installment_count': values['installment_count'],
+                        'borrower_count': len(values['borrower_ids']),
+                        'principal_overdue': values['principal_overdue'],
+                        'interest_overdue': values['interest_overdue'],
+                        'total_overdue': values['principal_overdue'] + values['interest_overdue'],
+                    }
+                rows.append(result)
+            return Response({
+                'report': report_key, 'standard': 'PKSF POMIS preliminary overdue ageing extract',
+                'as_of': date_to, 'branch_id': branch_id, 'rows': rows,
+                'limitations': [
+                    'Ageing uses days past contractual installment due date at the selected as-of date.',
+                    'Borrower counts can appear in more than one ageing bucket if different installments have different overdue ages.',
+                    'This is not the official POMIS-3 overdue-type classification; classification rules and provision rates require approved policy mapping.',
+                ],
+            })
+
+        raise ValidationError({'report_key': 'Supported preliminary PKSF extracts: pomis-1, pomis-2, pomis-3.'})
