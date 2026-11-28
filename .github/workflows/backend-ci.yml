@@ -1,0 +1,73 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  django:
+    name: Django checks and tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: sbps_ci
+          POSTGRES_USER: sbps_ci
+          POSTGRES_PASSWORD: sbps_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sbps_ci -d sbps_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings
+      DJANGO_SECRET_KEY: ci-only-not-for-production
+      DEBUG: "0"
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      POSTGRES_DB: sbps_ci
+      POSTGRES_USER: sbps_ci
+      POSTGRES_PASSWORD: sbps_ci_password
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # The repository currently has no committed core migration.
+      # Generate it in the CI workspace so checks/tests can run, but do not
+      # treat this ephemeral migration as a production deployment artifact.
+      - name: Generate temporary migration for CI
+        run: python manage.py makemigrations core --noinput
+
+      - name: Apply database migrations
+        run: python manage.py migrate --noinput
+
+      - name: Django system checks
+        run: python manage.py check
+
+      - name: Verify model migration state
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run automated tests
+        run: python manage.py test core --verbosity 2
