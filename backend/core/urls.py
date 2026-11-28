@@ -4,7 +4,8 @@ from .views import (
     HealthView, BranchViewSet, SamityViewSet, MemberViewSet,
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet,
     SavingsProductViewSet, SavingsAccountViewSet, ChartOfAccountViewSet,
-    JournalEntryViewSet,
+    JournalEntryViewSet, TrialBalanceReportView, IncomeExpenditureReportView,
+    BalanceSheetReportView, AccountLedgerReportView, CashbookReportView,
 )
 
 router = DefaultRouter()
@@ -18,4 +19,12 @@ router.register('savings-products', SavingsProductViewSet, basename='savings-pro
 router.register('savings-accounts', SavingsAccountViewSet, basename='savings-account')
 router.register('chart-of-accounts', ChartOfAccountViewSet, basename='chart-of-account')
 router.register('journal-entries', JournalEntryViewSet, basename='journal-entry')
-urlpatterns = [path('health/', HealthView.as_view(), name='health'), path('', include(router.urls))]
+urlpatterns = [
+    path('health/', HealthView.as_view(), name='health'),
+    path('reports/trial-balance/', TrialBalanceReportView.as_view(), name='trial-balance'),
+    path('reports/income-expenditure/', IncomeExpenditureReportView.as_view(), name='income-expenditure'),
+    path('reports/balance-sheet/', BalanceSheetReportView.as_view(), name='balance-sheet'),
+    path('reports/account-ledger/', AccountLedgerReportView.as_view(), name='account-ledger'),
+    path('reports/cashbook/', CashbookReportView.as_view(), name='cashbook'),
+    path('', include(router.urls)),
+]
