@@ -361,6 +361,7 @@ class SetupMasterAPITests(TestCase):
 
 from .models import WorkingAreaLog, StaffProfile, Samity
 from .views import BranchViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet
+from .serializers import WorkingAreaLogSerializer
 
 
 class OfficeModuleAPITests(TestCase):
