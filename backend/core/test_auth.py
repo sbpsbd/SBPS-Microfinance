@@ -69,6 +69,17 @@ class StaffSessionAuthenticationTests(TestCase):
         response = self._login()
         self.assertEqual(response.status_code, 403)
 
+    def test_employment_status_change_revokes_existing_api_access(self):
+        response = self._login()
+        self.assertEqual(response.status_code, 200)
+
+        profile = self.user.staffprofile
+        profile.employment_status = "inactive"
+        profile.save(update_fields=["employment_status"])
+
+        branches = self.client.get("/api/branches/")
+        self.assertEqual(branches.status_code, 403)
+
     def test_logout_ends_session(self):
         response = self._login()
         self.assertEqual(response.status_code, 200)
