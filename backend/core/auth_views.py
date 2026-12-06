@@ -41,6 +41,8 @@ def session_login(request):
         payload = json.loads(request.body or b"{}")
     except (TypeError, ValueError, UnicodeDecodeError):
         return JsonResponse({"detail": "Invalid JSON request."}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"detail": "Invalid JSON request."}, status=400)
 
     username = str(payload.get("username", "")).strip()
     password = payload.get("password", "")
