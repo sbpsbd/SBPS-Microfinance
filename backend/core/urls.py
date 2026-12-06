@@ -1,5 +1,6 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
+from .auth_views import csrf_cookie, session_login, session_logout, session_me
 from .views import (
     HealthView, SubledgerReconciliationReportView, BranchViewSet, SamityViewSet, BranchSamityViewSet, EmployeeViewSet, WorkingAreaLogViewSet, MemberViewSet, MemberGroupViewSet, MemberCategoryViewSet, MemberDetailViewSet, MemberPassbookStockViewSet, MemberPassbookViewSet, MemberApprovalViewSet, MemberPassbookAdminViewSet, OnlyMembersInfoViewSet,
     LoanProductViewSet, LoanApplicationViewSet, LoanAccountViewSet, LoanAdvanceReceiptViewSet, LoanRebateViewSet, LoanWriteOffViewSet, RecoveryFollowUpViewSet, LoanRescheduleRequestViewSet, CollectionTargetViewSet, LoanProvisioningView, LoanInsuranceView, RecoveryPerformanceReportView, PortfolioRiskReportView,
@@ -54,6 +55,10 @@ router.register('family-grace-rules', FamilyGraceRuleViewSet, basename='family-g
 router.register('opening-balance-batches', OpeningBalanceBatchViewSet, basename='opening-balance-batch')
 router.register('member-opening-balance-batches', MemberOpeningBalanceBatchViewSet, basename='member-opening-balance-batch')
 urlpatterns = [
+    path('auth/csrf/', csrf_cookie, name='auth-csrf'),
+    path('auth/login/', session_login, name='auth-login'),
+    path('auth/me/', session_me, name='auth-me'),
+    path('auth/logout/', session_logout, name='auth-logout'),
     path('health/', HealthView.as_view(), name='health'),
     path('approvals/queue/', ApprovalQueueView.as_view(), name='approval-queue'),
     path('reports/bank-reconciliation/', BankReconciliationReportView.as_view(), name='bank-reconciliation-summary'),
