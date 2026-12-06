@@ -68,7 +68,7 @@ class SBPSPermission(BasePermission):
         if user.is_superuser:
             return True
         profile = getattr(user, 'staffprofile', None)
-        if not profile or not profile.is_active:
+        if not profile or not profile.is_active or profile.employment_status != 'active':
             return False
         role = profile.role
         action = getattr(view, 'action', None)
@@ -104,7 +104,7 @@ def staff_branch(user):
     if user.is_superuser:
         return None
     profile = getattr(user, 'staffprofile', None)
-    if not profile or not profile.is_active:
+    if not profile or not profile.is_active or profile.employment_status != 'active':
         return False
     # Only trusted administrators/managers may operate organization-wide.
     if profile.branch_id is None and profile.role not in ('admin', 'manager'):
@@ -118,4 +118,11 @@ def scope_queryset(queryset, user, relation='branch'):
         return queryset
     if branch_id is False:
         return queryset.none()
+
+    # Branch records are the scope boundary themselves; they do not have
+    # a foreign-key field named "branch". Return only the staff member's
+    # assigned branch rather than applying the related-model filter below.
+    if queryset.model.__name__ == 'Branch' and relation == 'branch':
+        return queryset.filter(pk=branch_id)
+
     return queryset.filter(**{relation: branch_id})

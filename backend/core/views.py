@@ -87,7 +87,7 @@ class HealthView(APIView):
 
 class BranchViewSet(viewsets.ModelViewSet):
     queryset = Branch.objects.filter(is_active=True).order_by('name')
-    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user)
+    def get_queryset(self): return scope_queryset(super().get_queryset(), self.request.user, relation='id')
     serializer_class = BranchSerializer
     permission_classes = [SBPSPermission]
 
@@ -944,7 +944,7 @@ def report_branch_id(request):
         requested = request.query_params.get('branch_id')
         return requested or None
     profile = getattr(user, 'staffprofile', None)
-    if not profile or not profile.is_active:
+    if not profile or not profile.is_active or profile.employment_status != 'active':
         raise ValidationError({'branch_id': 'An active staff profile is required.'})
     if profile.branch_id:
         requested = request.query_params.get('branch_id')
@@ -2420,7 +2420,7 @@ class WorkingAreaLogViewSet(viewsets.ModelViewSet):
         return queryset
     def perform_create(self, serializer):
         profile = getattr(self.request.user, 'staffprofile', None)
-        if not self.request.user.is_superuser and (not profile or not profile.is_active or not profile.branch_id):
+        if not self.request.user.is_superuser and (not profile or not profile.is_active or profile.employment_status != 'active' or not profile.branch_id):
             raise ValidationError('An active branch-assigned employee profile is required.')
         branch = serializer.validated_data['branch']
         if not self.request.user.is_superuser and profile.branch_id != branch.pk:
@@ -3112,13 +3112,13 @@ class LoanProvisioningView(APIView):
     def _role(self, user):
         if user.is_superuser: return 'admin'
         profile = getattr(user, 'staffprofile', None)
-        if not profile or not profile.is_active: return None
+        if not profile or not profile.is_active or profile.employment_status != 'active': return None
         return profile.role
 
     def _branch(self, user):
         if user.is_superuser: return None
         profile = getattr(user, 'staffprofile', None)
-        if not profile or not profile.is_active: return False
+        if not profile or not profile.is_active or profile.employment_status != 'active': return False
         if profile.branch_id is None and profile.role not in ('admin','manager'): return False
         return profile.branch_id
 
@@ -3255,12 +3255,12 @@ class LoanInsuranceView(APIView):
     def _role(self,user):
         if user.is_superuser: return 'admin'
         profile=getattr(user,'staffprofile',None)
-        return profile.role if profile and profile.is_active else None
+        return profile.role if profile and profile.is_active and profile.employment_status == 'active' else None
 
     def _branch(self,user):
         if user.is_superuser: return None
         profile=getattr(user,'staffprofile',None)
-        if not profile or not profile.is_active: return False
+        if not profile or not profile.is_active or profile.employment_status != 'active': return False
         if profile.branch_id is None and profile.role not in ('admin','manager'): return False
         return profile.branch_id
 
