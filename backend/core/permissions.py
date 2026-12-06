@@ -118,4 +118,11 @@ def scope_queryset(queryset, user, relation='branch'):
         return queryset
     if branch_id is False:
         return queryset.none()
+
+    # Branch records are the scope boundary themselves; they do not have
+    # a foreign-key field named "branch". Return only the staff member's
+    # assigned branch rather than applying the related-model filter below.
+    if queryset.model.__name__ == 'Branch' and relation == 'branch':
+        return queryset.filter(pk=branch_id)
+
     return queryset.filter(**{relation: branch_id})
